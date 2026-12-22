@@ -40,8 +40,8 @@ This looks at your project and writes `.claude/factory.md`: how to set it up, wh
 
 | Command | What it does |
 |---|---|
-| `/factory:run <description>` | Creates a job and takes it through the loop |
-| `/factory:run <ticket>` | The same, from a ticket: `#12`, `ENG-12` or its link |
+| `/factory:run <description>` | Creates a job from your own words and takes it through the loop. No ticket needed |
+| `/factory:run <ticket>` | Optional: the same, from a ticket: `#12`, `ENG-12` or its link |
 | `/factory:next [n]` | Starts the next `n` jobs from your backlog or ticketing tool |
 | `/factory:answer <job-id> <answer>` | Answers the questions of a job that needs your input |
 | `/factory:approve <job-id>` | Merges a job that is waiting for you |
@@ -59,7 +59,9 @@ The session you start it from runs the loop, so keep it open. If it closes, star
 
 ## Tickets
 
-Jobs can come from GitHub Issues, Linear, Jira or another tool. `/factory:init` asks which, or edit `## Tickets` in `.claude/factory.md`:
+Tickets are optional. `/factory:run <description>` always works without one, whatever `source` says, and so does the local backlog if you keep `source: backlog`.
+
+Jobs can also come from GitHub Issues, Linear, Jira or another tool. `/factory:init` asks which, or edit `## Tickets` in `.claude/factory.md`:
 
 ```md
 ## Tickets

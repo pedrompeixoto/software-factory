@@ -59,6 +59,8 @@ Update `board.json` at every change of state, before you spawn the next agent. A
 
 `source` under `## Tickets` in `CONFIG` says where jobs come from: `backlog`, `github`, or an MCP server. Use only `gh` for GitHub and the MCP server's tools for the rest. Never call a tool's web API yourself or ask for an API key.
 
+This section is only for jobs from a ticket. A job from a description or a backlog line has `ticket: null` and skips all of it.
+
 | Step | When |
 |---|---|
 | **List** | `next`: open tickets that nobody has started, with the `label` (unless it is `none`), whose id has no job on the board. Most urgent first if the tool has priorities, then oldest first. |
