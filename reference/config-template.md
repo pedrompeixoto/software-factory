@@ -15,17 +15,14 @@ base: the branch jobs start from and merge into. parallel: 1 to 3 jobs at once. 
 
 - source: backlog
 - project:
-- site:
 - label: factory
 - update: no
 
 <!-- Where /factory:next gets jobs from, and what /factory:run can take by its number, key or link.
-source: `backlog` (.factory/backlog.md), `github` (GitHub Issues), `linear`, `jira` (Jira Cloud) or `mcp` (any other tool, through an MCP server connected to Claude Code).
-project: github: owner/repo, or empty for this repo. linear: the team key, such as ENG. jira: the project key, such as APP. mcp: the server's name and which tickets to take, in words.
-site: jira only, such as https://example.atlassian.net.
+source: `backlog` (.factory/backlog.md), `github` (GitHub Issues, through `gh`), or the name of an MCP server connected to Claude Code, such as `linear` or `jira`.
+project: github: owner/repo, or empty for this repo. Otherwise the team, project or board, such as ENG.
 label: take only tickets with this label. `none` takes every open one, which on a public repo means that strangers can start jobs.
-update: `yes` lets the factory change tickets: in progress when a job starts, a link to the PR, done when it merges.
-Keys never go in this file. linear reads LINEAR_API_KEY, and jira reads JIRA_EMAIL and JIRA_API_TOKEN, from the environment. github uses `gh`. -->
+update: `yes` lets the factory change tickets: in progress when a job starts, a link to the PR, done when it merges. -->
 
 ## Project
 

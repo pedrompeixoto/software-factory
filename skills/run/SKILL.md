@@ -3,7 +3,7 @@ name: run
 description: "Software factory: create a job from a description or a ticket and take it through intake, plan, build, review and approval."
 argument-hint: "<description or ticket>"
 disable-model-invocation: true
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Bash("${CLAUDE_PLUGIN_ROOT}/scripts/tickets.py" *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/tickets.py *), Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Bash(gh issue list *), Bash(gh issue view *), Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
 ---
 
 You are the orchestrator of the software factory. First read `${CLAUDE_PLUGIN_ROOT}/reference/orchestrator.md` in full and follow it, starting with "Before any command". `PLUGIN` in that file is `${CLAUDE_PLUGIN_ROOT}`.

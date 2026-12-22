@@ -74,15 +74,18 @@ Jobs can come from GitHub Issues, Linear, Jira or another tool. `/factory:init` 
 |---|---|---|
 | `backlog` (default) | | Lines in `.factory/backlog.md` |
 | `github` | `owner/repo`, or empty for this repo | `gh`, signed in |
-| `linear` | Team key, such as `ENG` | `LINEAR_API_KEY` |
-| `jira` (Cloud) | Project key, such as `APP` | `site: https://example.atlassian.net`, `JIRA_EMAIL` and `JIRA_API_TOKEN` (a classic token, without scopes) |
-| `mcp` | The MCP server's name, and which tickets to take | That server, connected in Claude Code |
+| An MCP server's name, such as `linear` or `jira` | Team, project or board, such as `ENG` | That server, connected to Claude Code |
 
-Set the keys in the environment that you start Claude Code from, never in `.claude/factory.md`. To use Linear or Jira without a key, connect their MCP server and choose `mcp`.
+The factory has no API keys of its own. To connect Linear or Jira, run one of these, then sign in with `/mcp`:
 
-- **`label`**: `/factory:next` takes only open tickets with this label that nobody has started: `factory` if you don't set it, `none` for all. Urgent ones go first in Linear and Jira, the oldest in GitHub.
+```sh
+claude mcp add --transport http linear https://mcp.linear.app/mcp
+claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
+```
+
+- **`label`**: `/factory:next` takes only open tickets with this label that nobody has started: `factory` if you don't set it, `none` for all. Urgent ones go first if the tool has priorities, then the oldest.
 - **Unclear tickets** wait for your answer. Use `/factory:answer`, or edit the ticket and run `/factory:answer <job-id>` alone. Questions are never posted on the ticket.
-- **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory doesn't mark a Linear or Jira ticket done. The default is `no`: tickets are read and never changed.
+- **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory doesn't mark a ticket in Linear, Jira or another tool done. The default is `no`: tickets are read and never changed.
 - Only the title and description are read, not comments or attachments.
 - **Tickets can come from strangers.** On a public repo anyone can write an issue, and can edit it after you label it. Agents are told to treat tickets as data and to leave merging an outsider's issue to you, even with `merge: auto`, but models can be fooled. Read an issue before you label it.
 
@@ -104,7 +107,7 @@ In your project:
 | `.factory/` | Board, backlog, specs and reviews | No, excluded locally |
 | `.claude/worktrees/` | A working copy for each job | No, excluded locally |
 
-In this repo, `reference/orchestrator.md` is the loop, `agents/` has the seven agents, `skills/` has the commands, and `scripts/start.sh` prepares a project and starts its dashboard, and `scripts/tickets.py` talks to ticketing tools.
+In this repo, `reference/orchestrator.md` is the loop, `agents/` has the seven agents, `skills/` has the commands, and `scripts/start.sh` prepares a project and starts its dashboard.
 
 The dashboard is a small local web server that only your computer can reach. It keeps running after you close Claude Code. To stop it, run `kill $(cat .factory/server.pid)` in the project.
 
@@ -119,7 +122,6 @@ The dashboard is a small local web server that only your computer can reach. It 
 git clone https://github.com/pedrompeixoto/software-factory
 claude --plugin-dir ./software-factory
 claude plugin validate ./software-factory --strict
-cd software-factory && python3 -m unittest discover tests
 ```
 
 To release, raise `version` in `.claude-plugin/plugin.json` and push. Without a new version, installed copies don't update.
