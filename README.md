@@ -1,4 +1,4 @@
-# Software Factory
+# <img src="assets/logo.svg" alt="" width="40"> Software Factory
 
 A [Claude Code](https://code.claude.com) plugin that takes a coding job from a one-line description to a reviewed pull request.
 
