@@ -85,13 +85,34 @@ claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 - Only the title and description are read, not comments or attachments.
 - **Tickets can come from strangers.** On a public repo anyone can write an issue, and can edit it after you label it. Agents are told to treat tickets as data and to leave merging an outsider's issue to you, even with `merge: auto`, but models can be fooled. Read an issue before you label it.
 
+## Models
+
+Each agent has a default model. To save cost or get a stronger review, choose others under `## Models` in `.claude/factory.md`:
+
+```md
+## Models
+
+- planner: sonnet
+- review-security: opus
+```
+
+| Agent | Default |
+|---|---|
+| `intake` | `claude-opus-5-6`, a pinned version |
+| `planner`, `builder`, `approver` | `opus` |
+| `review-ui-ux`, `review-security`, `review-code` | `sonnet` |
+
+- **Values** are `default`, `opus`, `sonnet`, `haiku` and `fable`. An agent that you leave out, or set to `default`, uses the model in the table. Full model ids don't work here, so `intake: opus` may run another Opus version than the pinned one.
+- **A change applies from the next factory command.** `/tasks` shows the model that a running agent uses.
+- **A weaker model for `approver` or `review-security` weakens a safety check**, above all with `merge: auto`.
+
 ## Files
 
 In your project:
 
 | Path | What | In git? |
 |---|---|---|
-| `.claude/factory.md` | Settings, checks and rules | Yes, commit it |
+| `.claude/factory.md` | Settings, models, checks and rules | Yes, commit it |
 | `.factory/` | Board, backlog, specs and reviews | No, excluded locally |
 | `.claude/worktrees/` | A working copy for each job | No, excluded locally |
 
