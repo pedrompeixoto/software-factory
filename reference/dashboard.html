@@ -47,6 +47,8 @@
   .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; color: var(--muted); }
   .links > * { min-width: 0; overflow-wrap: anywhere; }
   .links a { position: relative; z-index: 1; color: var(--text); }
+  .links .with-icon { display: flex; gap: 6px; }
+  .ticket-icon { flex: none; width: 14px; height: 1lh; } /* one line high, so that it centers on the first line */
 
   .bar { display: flex; align-items: center; gap: 4px; height: 6px; margin-top: 14px; }
   .bar span { flex: 1; height: 3px; border-radius: 3px; background: #3a3a40; }
@@ -154,6 +156,13 @@ const RECENT = 5 // merged jobs to show before "older"
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
 const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
 const MARKS = { pass: '✓', changes: '✕', running: '●', waiting: '–' }
+// 24 x 24 paths. The marks are from Simple Icons (CC0).
+const TICKET_ICONS = {
+  github: 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12',
+  linear: 'M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z',
+  jira: 'M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z',
+  other: 'M1 5H23V9.5A2.5 2.5 0 0 0 23 14.5V19H1V14.5A2.5 2.5 0 0 0 1 9.5ZM3 7V7.97A4.5 4.5 0 0 1 3 16.03V17H21V16.03A4.5 4.5 0 0 1 21 7.97V7Z',
+}
 const $ = (id) => document.getElementById(id)
 
 /** Creates an element. Text is always set as text, never as HTML. */
@@ -171,6 +180,28 @@ function image(node, name) {
 }
 
 const isHttps = (url) => /^https:\/\//.test(url ?? '')
+
+/** The key in TICKET_ICONS for a ticket's address. Only the host counts, and a bad address is "other". */
+function ticketTool(url) {
+  if (!isHttps(url) || !URL.canParse(url)) return 'other'
+  const host = new URL(url).hostname
+  if (host === 'github.com') return 'github'
+  if (host === 'linear.app') return 'linear'
+  return host.endsWith('.atlassian.net') ? 'jira' : 'other'
+}
+
+/** An icon that screen readers skip. */
+function ticketIcon(url) {
+  const [svg, path] = ['svg', 'path'].map((tag) => document.createElementNS('http://www.w3.org/2000/svg', tag))
+  svg.setAttribute('class', 'ticket-icon')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'currentColor')
+  svg.setAttribute('aria-hidden', 'true')
+  path.setAttribute('d', TICKET_ICONS[ticketTool(url)])
+  svg.append(path)
+  return svg
+}
+
 const stageName = (job) => STAGES.find(([stage]) => stage === job.stage)?.[1] ?? job.stage
 
 const get = async (path) => {
@@ -227,8 +258,8 @@ function updateAges() {
   }
 }
 
-/** The ticket and the PR, or null without either. Only https:// addresses become links. */
-function links(job) {
+/** The ticket and the PR, or null without either. Only https:// addresses become links. The ticket's icon is optional. */
+function links(job, withIcon = false) {
   const link = (key, href, textContent) => {
     const a = el('a', { href, target: '_blank', rel: 'noopener', textContent })
     a.dataset.key = key
@@ -237,6 +268,10 @@ function links(job) {
   }
   const { id, url } = job.ticket ?? {}
   const ticket = id ? (isHttps(url) ? link('ticket', url, id) : el('span', { textContent: id })) : null
+  if (ticket && withIcon) {
+    ticket.className = 'with-icon'
+    ticket.prepend(ticketIcon(url))
+  }
   const pr = isHttps(job.pr) ? link('pr', job.pr, 'Open PR') : null
   return ticket || pr ? el('div', { className: 'links' }, ticket, pr) : null
 }
@@ -269,7 +304,7 @@ function card(job) {
   if (job.stage === 'needs-human') {
     node.append(el('div', { className: 'why' }, el('b', { textContent: REASONS[job.reason] ?? 'Needs you' }), job.note))
   }
-  node.append(links(job) ?? '')
+  node.append(links(job, true) ?? '')
   return node
 }
 
