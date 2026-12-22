@@ -2,11 +2,7 @@
 
 A [Claude Code](https://code.claude.com) plugin that takes a coding job from a one-line description to a reviewed pull request.
 
-```
-intake → plan → build → review (UI / UX, security, code) → approve → PR → merge
-   ↓               ↑_______ changes, max 2 fix rounds
-questions for you
-```
+<img src="assets/flow.svg" alt="Each job goes through intake, plan, build, review (UI / UX, security and code), approve, PR and merge, and the PR waits for you by default. Intake may stop with questions for you, and review can send a job back to build with changes, for at most 2 fix rounds." width="720">
 
 - **Each job is isolated.** It gets its own branch and git worktree, so your checkout isn't touched. Up to three jobs run at once, and jobs that would edit the same files wait for each other.
 - **It asks before it guesses.** Intake reads each job against your code. If it is clear, it goes on. If it needs a decision from you, it stops with short questions before anything is built.
