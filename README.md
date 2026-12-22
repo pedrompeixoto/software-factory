@@ -122,7 +122,7 @@ In your project:
 
 In this repo, `reference/orchestrator.md` is the loop, `agents/` has the seven agents, `skills/` has the commands, and `scripts/start.sh` prepares a project and starts its dashboard.
 
-The dashboard is a small local web server that only your computer can reach. It keeps running after you close Claude Code. To stop it, run `kill $(cat .factory/server.pid)` in the project.
+The dashboard is a small local web server that only your computer can reach. It shows the project's folder name in its header and browser tab, so you can tell several projects apart. It keeps running after you close Claude Code. To stop it, run `kill $(cat .factory/server.pid)` in the project.
 
 ## Roadmap
 

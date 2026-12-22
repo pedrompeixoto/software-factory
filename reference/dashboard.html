@@ -20,8 +20,9 @@
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
   code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 
-  header { display: flex; align-items: baseline; gap: 12px; padding: 20px 24px 12px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 20px 24px 12px; }
   h1 { font-size: 16px; margin: 0; }
+  #project { overflow-wrap: anywhere; white-space: pre-wrap; }
   #status { color: var(--muted); }
   #status.bad { color: var(--danger); }
 
@@ -81,7 +82,7 @@
 </style>
 </head>
 <body>
-<header><h1>Software Factory</h1><span id="status" role="status">Loading…</span></header>
+<header><h1>Software Factory</h1><span id="project" hidden></span><span id="status" role="status">Loading…</span></header>
 <main>
   <div id="board"></div>
   <p id="empty" hidden>No jobs yet. Start one with <code>/factory:run &lt;description&gt;</code>.</p>
@@ -121,6 +122,19 @@ const get = async (path) => {
 
 let jobs = []
 let lastBoard = ''
+let project = '' // the project's folder name, if start.sh wrote it
+let waiting = 0
+
+function renderTitle() {
+  document.title = `${waiting ? `(${waiting}) ` : ''}${project ? `${project} · ` : ''}Software Factory`
+}
+
+async function loadProject() {
+  try { project = (await get('name')).trim() } catch { return }
+  $('project').textContent = project
+  $('project').hidden = !project
+  renderTitle()
+}
 
 function card(job) {
   const node = el('article', { className: `card ${job.stage}` })
@@ -175,11 +189,11 @@ async function poll() {
       if (first || !document.startViewTransition || $('dialog').open) renderBoard()
       else document.startViewTransition(renderBoard)
     }
-    const waiting = jobs.filter((j) => j.stage === 'needs-human').length
+    waiting = jobs.filter((j) => j.stage === 'needs-human').length
     const active = jobs.filter((j) => ['intake', 'planning', 'building', 'reviewing', 'approving'].includes(j.stage)).length
     $('status').className = ''
     $('status').textContent = `${active} active${waiting ? `, ${waiting} waiting for you` : ''}`
-    document.title = waiting ? `(${waiting}) Software Factory` : 'Software Factory'
+    renderTitle()
     if ($('dialog').open) await loadFiles()
   } catch (e) {
     if (e instanceof SyntaxError) return
@@ -300,6 +314,7 @@ function markdown(source) {
   return out
 }
 
+loadProject()
 poll()
 setInterval(poll, 3000)
 </script>
