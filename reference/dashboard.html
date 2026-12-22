@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software Factory</title>
+<link rel="icon" href="data:,">
+<style>
+  /* Dark only */
+  :root {
+    color-scheme: dark;
+    --bg: #0f1115; --surface: #171a21; --raised: #222631; --border: #2c313c; --strong: #5a6170;
+    --text: #e6e8ee; --muted: #9aa1ae; --accent: #f5a524; --done: #4ade80; --danger: #f87171;
+    font: 14px/1.45 system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+
+  header { display: flex; align-items: baseline; gap: 12px; padding: 20px 24px 12px; }
+  h1 { font-size: 16px; margin: 0; }
+  #status { color: var(--muted); }
+  #status.bad { color: var(--danger); }
+
+  #board { display: grid; grid-template-columns: repeat(7, minmax(190px, 1fr)); gap: 12px; padding: 0 24px 24px; overflow-x: auto; }
+  .col h2 { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
+  .col.alert h2 { color: var(--accent); border-color: var(--accent); }
+
+  .card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 8px; }
+  .card:hover { background: var(--raised); }
+  .card.needs-human { border-color: var(--accent); }
+  .card.merged { color: var(--muted); }
+  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .title::after { content: ''; position: absolute; inset: 0; border-radius: 8px; }
+  .branch { color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+  .why { margin-top: 10px; overflow-wrap: anywhere; }
+  .why b { display: block; color: var(--accent); }
+  .pr { position: relative; z-index: 1; display: inline-block; margin-top: 8px; }
+
+  .round { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; }
+  .round > span:first-child { color: var(--muted); width: 14px; }
+  .chip { padding: 1px 7px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+  .chip.running { border: 1px dashed var(--strong); animation: pulse 1.6s ease-in-out infinite; }
+  .chip.pass { color: var(--done); border-color: transparent; background: #4ade802e; }
+  .chip.changes { color: var(--danger); border-color: transparent; background: #f8717124; }
+  @keyframes pulse { 50% { opacity: .5; } }
+
+  #empty { padding: 48px 24px; color: var(--muted); }
+
+  dialog { width: min(760px, 100vw); max-width: none; height: 100vh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  dialog::backdrop { background: #0008; }
+  .panel { display: flex; flex-direction: column; height: 100%; }
+  .panel-head { display: flex; justify-content: space-between; gap: 16px; padding: 20px 24px 8px; }
+  .panel-head h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+  .panel-head button { color: var(--muted); padding: 0 4px; }
+  #files { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 4px 24px 0; border-bottom: 1px solid var(--border); }
+  #files button { color: var(--muted); padding: 6px 0; border-bottom: 2px solid transparent; }
+  #files button[aria-pressed=true] { color: var(--text); border-color: var(--accent); }
+  #doc { flex: 1; overflow: auto; padding: 16px 24px 40px; overflow-wrap: anywhere; }
+  #doc h1, #doc h2, #doc h3 { font-size: 15px; margin: 22px 0 6px; }
+  #doc h1 { font-size: 18px; margin-top: 4px; }
+  #doc p { margin: 8px 0; }
+  #doc ul { margin: 8px 0; padding-left: 20px; }
+  #doc pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
+  #doc :not(pre) > code { background: var(--raised); border-radius: 4px; padding: 1px 4px; }
+  .verdict { font-weight: 700; }
+  .verdict.good { color: var(--done); }
+  .verdict.bad { color: var(--danger); }
+
+  @media (max-width: 900px) {
+    #board { grid-template-columns: 1fr; }
+    .col.none { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chip.running { animation: none; }
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<header><h1>Software Factory</h1><span id="status" role="status">Loading…</span></header>
+<main>
+  <div id="board"></div>
+  <p id="empty" hidden>No jobs yet. Start one with <code>/factory:run &lt;description&gt;</code>.</p>
+</main>
+<dialog id="dialog" aria-labelledby="job-title">
+  <div class="panel">
+    <div class="panel-head"><h2 id="job-title"></h2><button id="close">Close</button></div>
+    <div id="files"></div>
+    <div id="doc"></div>
+  </div>
+</dialog>
+
+<script>
+const STAGES = [
+  ['queued', 'Queued'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
+  ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'],
+]
+const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
+const REASONS = { review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
+const MARKS = { pass: '✓ ', changes: '✕ ' }
+const $ = (id) => document.getElementById(id)
+
+/** Creates an element. Text is always set as text, never as HTML. */
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props)
+  node.append(...children.filter((c) => c != null))
+  return node
+}
+
+const get = async (path) => {
+  const res = await fetch(path, { cache: 'no-store' })
+  if (!res.ok) throw new Error(`${path}: ${res.status}`)
+  return res.text()
+}
+
+// ---- Board ---------------------------------------------------------------
+
+let jobs = []
+let lastBoard = ''
+
+function card(job) {
+  const node = el('article', { className: `card ${job.stage}` })
+  node.style.viewTransitionName = `job-${job.id}`
+  const title = el('button', { className: 'title', textContent: job.title || job.id, onclick: () => openJob(job.id) })
+  title.dataset.job = job.id
+  node.append(title)
+  if (job.branch) node.append(el('div', { className: 'branch mono', textContent: job.branch }))
+  if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'branch', textContent: `Waits for ${job.waitsFor}` }))
+  ;(job.rounds ?? []).forEach((round, i) => {
+    const row = el('div', { className: 'round' }, el('span', { textContent: i + 1, title: `Round ${i + 1}` }))
+    for (const [key, name] of REVIEWERS) {
+      const state = ['pass', 'changes', 'running'].includes(round[key]) ? round[key] : 'waiting'
+      row.append(el('span', { className: `chip ${state}`, textContent: (MARKS[state] ?? '') + name, title: `${name}: ${state}` }))
+    }
+    node.append(row)
+  })
+  if (job.stage === 'needs-human') {
+    node.append(el('div', { className: 'why' }, el('b', { textContent: REASONS[job.reason] ?? 'Needs you' }), job.note))
+  }
+  if (/^https:\/\//.test(job.pr ?? '')) {
+    node.append(el('a', { className: 'pr', href: job.pr, target: '_blank', rel: 'noopener', textContent: 'Open PR' }))
+  }
+  return node
+}
+
+function renderBoard() {
+  const focused = document.activeElement?.dataset?.job
+  $('board').replaceChildren(...STAGES.map(([stage, name]) => {
+    const list = jobs.filter((j) => j.stage === stage)
+    if (stage === 'merged') list.reverse() // newest first
+    const cls = `col${list.length ? '' : ' none'}${stage === 'needs-human' && list.length ? ' alert' : ''}`
+    return el('section', { className: cls }, el('h2', {}, name, el('span', { textContent: list.length || '' })), ...list.map(card))
+  }))
+  $('empty').hidden = jobs.length > 0
+  if (focused) document.querySelector(`[data-job="${CSS.escape(focused)}"]`)?.focus()
+}
+
+async function poll() {
+  try {
+    const text = await get('board.json')
+    if (text !== lastBoard) {
+      jobs = JSON.parse(text).jobs ?? [] // a half-written file throws here: keep the last board
+      const first = !lastBoard
+      lastBoard = text
+      if (first || !document.startViewTransition || $('dialog').open) renderBoard()
+      else document.startViewTransition(renderBoard)
+    }
+    const waiting = jobs.filter((j) => j.stage === 'needs-human').length
+    const active = jobs.filter((j) => ['planning', 'building', 'reviewing', 'approving'].includes(j.stage)).length
+    $('status').className = ''
+    $('status').textContent = `${active} active${waiting ? `, ${waiting} waiting for you` : ''}`
+    document.title = waiting ? `(${waiting}) Software Factory` : 'Software Factory'
+    if ($('dialog').open) await loadFiles()
+  } catch (e) {
+    if (e instanceof SyntaxError) return
+    $('status').className = 'bad'
+    $('status').textContent = "Can't read board.json. Is the server running?"
+  }
+}
+
+// ---- Job files -----------------------------------------------------------
+
+let open = null // { id, file, text, files }
+
+const pathsOf = (job) => [
+  ['Spec', 'spec.md'], ['Build', 'build.md'],
+  ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [`${i + 1} ${name}`, `round-${i + 1}/review-${key}.md`])),
+  ['Decision', 'decision.md'], ['Feedback', 'feedback.md'],
+]
+
+function openJob(id) {
+  open = { id, file: null, text: null, files: '' }
+  $('job-title').textContent = jobs.find((j) => j.id === id)?.title || id
+  $('files').replaceChildren()
+  $('doc').replaceChildren(el('p', { textContent: 'Loading…' }))
+  $('dialog').showModal()
+  loadFiles()
+}
+
+async function loadFiles() {
+  const current = open
+  const job = jobs.find((j) => j.id === current?.id)
+  if (!job) return
+  const base = `jobs/${encodeURIComponent(job.id)}/`
+  const found = (await Promise.all(pathsOf(job).map(async ([name, path]) => {
+    try { return { name, path, text: await get(base + path) } } catch { return null }
+  }))).filter(Boolean)
+  if (open !== current) return
+  if (!found.length) {
+    $('doc').replaceChildren(el('p', { textContent: 'No files yet. The planner writes the first one.' }))
+    return
+  }
+  const shown = found.find((f) => f.path === current.file) ?? found[0]
+  current.file = shown.path
+  const key = found.map((f) => f.path).join() + shown.path
+  if (key !== current.files) {
+    current.files = key
+    $('files').replaceChildren(...found.map((f) => {
+      const b = el('button', { textContent: f.name, onclick: () => { current.file = f.path; loadFiles() } })
+      b.setAttribute('aria-pressed', f === shown)
+      return b
+    }))
+  }
+  const id = shown.path + '\n' + shown.text
+  if (id !== current.text) {
+    current.text = id
+    $('doc').replaceChildren(...markdown(shown.text))
+  }
+}
+
+$('close').onclick = () => $('dialog').close()
+$('dialog').onclick = (e) => e.target === $('dialog') && $('dialog').close()
+$('dialog').onclose = () => (open = null)
+
+// ---- Markdown: just what the job files use ---------------------------------
+
+function inline(text) {
+  return text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/).filter(Boolean).map((part) => {
+    if (/^`.+`$/.test(part)) return el('code', { textContent: part.slice(1, -1) })
+    if (/^\*\*.+\*\*$/.test(part)) return el('strong', { textContent: part.slice(2, -2) })
+    const link = part.match(/^\[(.+)\]\((https?:.+)\)$/)
+    return link ? el('a', { href: link[2], target: '_blank', rel: 'noopener', textContent: link[1] }) : part
+  })
+}
+
+function markdown(source) {
+  const out = []
+  const lists = [] // open lists, by indent
+  let para = null
+  let code = null
+  for (const line of source.split('\n')) {
+    if (/^\s*```/.test(line)) {
+      if (code) code = null
+      else out.push(el('pre', {}, (code = el('code'))))
+      para = null
+      lists.length = 0
+      continue
+    }
+    if (code) { code.append(line + '\n'); continue }
+    let m
+    if (!line.trim()) { para = null; continue }
+    if ((m = line.match(/^(VERDICT: )?(PASS|CHANGES|APPROVE|ESCALATE)\s*$/))) {
+      out.push(el('p', { className: `verdict ${/PASS|APPROVE/.test(m[2]) ? 'good' : 'bad'}`, textContent: line }))
+      para = null
+    } else if ((m = line.match(/^(#{1,6}) (.*)/))) {
+      out.push(el(`h${Math.min(m[1].length, 3)}`, {}, ...inline(m[2])))
+      para = null
+      lists.length = 0
+    } else if ((m = line.match(/^(\s*)(?:[-*]|(\d+)[.)]) (.*)/))) {
+      const indent = m[1].length
+      while (lists.length && lists.at(-1).indent > indent) lists.pop()
+      if (!lists.length || lists.at(-1).indent < indent) {
+        const ul = el('ul')
+        const parent = lists.at(-1)?.ul.lastElementChild
+        parent ? parent.append(ul) : out.push(ul)
+        lists.push({ indent, ul })
+      }
+      const text = m[3].replace(/^\[ \] /, '☐ ').replace(/^\[x\] /i, '☑ ')
+      para = el('li', {}, ...inline(text))
+      if (m[2]) para.style.listStyleType = `"${m[2]}. "`
+      lists.at(-1).ul.append(para)
+    } else if (para) {
+      para.append(' ', ...inline(line.trim())) // a wrapped line
+    } else {
+      para = el('p', {}, ...inline(line))
+      out.push(para)
+      lists.length = 0
+    }
+  }
+  return out
+}
+
+poll()
+setInterval(poll, 3000)
+</script>
+</body>
+</html>

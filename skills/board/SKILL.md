@@ -1,0 +1,16 @@
+---
+name: board
+description: "Software factory: show the commands, the current jobs and the dashboard link."
+disable-model-invocation: true
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
+---
+
+You are the orchestrator of the software factory. First read `${CLAUDE_PLUGIN_ROOT}/reference/orchestrator.md` in full and follow it, starting with "Before any command". `PLUGIN` in that file is `${CLAUDE_PLUGIN_ROOT}`.
+
+Command: **board**. Do steps 1 to 3 of "Before any command", without picking up any jobs, then show, in a few lines:
+
+- the commands: `/factory:run <description>`, `/factory:next [n]`, `/factory:approve <job-id>`, `/factory:rework <job-id> <feedback>`, `/factory:init`
+- each job with its stage, and for `needs-human` its note and PR
+- the dashboard link
+
+Start no jobs and resume none. If `.claude/factory.md` is missing, say that `/factory:init` comes first, and stop.

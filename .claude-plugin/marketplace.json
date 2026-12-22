@@ -1,0 +1,12 @@
+{
+  "name": "software-factory",
+  "description": "The Software Factory plugin for Claude Code.",
+  "owner": { "name": "Pedro Peixoto", "url": "https://github.com/pedrompeixoto" },
+  "plugins": [
+    {
+      "name": "factory",
+      "source": "./",
+      "description": "Runs coding jobs through a planner, a builder, three reviewers and an approver, each job in its own git worktree, with a live local dashboard."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "factory",
+  "displayName": "Software Factory",
+  "version": "0.1.0",
+  "description": "Runs coding jobs through a planner, a builder, three reviewers and an approver, each job in its own git worktree, with a live local dashboard.",
+  "author": { "name": "Pedro Peixoto", "url": "https://github.com/pedrompeixoto" },
+  "homepage": "https://github.com/pedrompeixoto/software-factory",
+  "repository": "https://github.com/pedrompeixoto/software-factory",
+  "license": "MIT",
+  "keywords": ["agents", "code-review", "worktrees", "pull-requests", "automation"]
+}
