@@ -25,6 +25,7 @@
   h1 { font-size: 16px; margin: 0; }
   header h1 { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; }
   header svg { flex: none; }
+  #project { overflow-wrap: anywhere; white-space: pre-wrap; }
   #status { color: var(--muted); }
   #status.bad { color: var(--danger); }
 
@@ -127,6 +128,7 @@
     </svg>
     Software Factory
   </h1>
+  <span id="project" hidden></span>
   <span id="status" role="status">Loading…</span>
 </header>
 <main>
@@ -214,6 +216,19 @@ const get = async (path) => {
 
 let jobs = []
 let lastBoard = ''
+let project = '' // the project's folder name, if start.sh wrote it
+let waiting = 0
+
+function renderTitle() {
+  document.title = `${waiting ? `(${waiting}) ` : ''}${project ? `${project} · ` : ''}Software Factory`
+}
+
+async function loadProject() {
+  try { project = (await get('name')).trim() } catch { return }
+  $('project').textContent = project
+  $('project').hidden = !project
+  renderTitle()
+}
 
 /** The number of steps done, and if the next one is where the job is now. */
 function progress(job) {
@@ -353,11 +368,11 @@ async function poll() {
       if (first || !document.startViewTransition || $('dialog').open) renderBoard()
       else document.startViewTransition(renderBoard)
     }
-    const waiting = jobs.filter((j) => j.stage === 'needs-human').length
+    waiting = jobs.filter((j) => j.stage === 'needs-human').length
     const active = jobs.filter((j) => ACTIVE.includes(j.stage)).length
     $('status').className = ''
     $('status').textContent = `${active} active${waiting ? `, ${waiting} waiting for you` : ''}`
-    document.title = waiting ? `(${waiting}) Software Factory` : 'Software Factory'
+    renderTitle()
     if ($('dialog').open) await loadFiles()
   } catch (e) {
     if (e instanceof SyntaxError) return
@@ -518,6 +533,7 @@ function markdown(source) {
   return out
 }
 
+loadProject()
 poll()
 setInterval(poll, 3000)
 </script>
