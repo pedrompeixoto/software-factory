@@ -41,8 +41,9 @@ This looks at your project and writes `.claude/factory.md`: how to set it up, wh
 | Command | What it does |
 |---|---|
 | `/factory:run <description>` | Creates a job from your own words and takes it through the loop. No ticket needed |
-| `/factory:run <ticket>` | Optional: the same, from a ticket with the `software-factory` label: `#12`, `ENG-12` or its link |
+| `/factory:run <ticket>` | Optional: the same, from a ticket: `#12`, `ENG-12` or its link |
 | `/factory:next [n]` | Adds new tickets to `.factory/backlog.md`, if you connected a tool, and starts its first `n` unchecked lines |
+| `/factory:intake` | Takes in new labelled tickets now. Also runs by itself every hour |
 | `/factory:answer <job-id> <answer>` | Answers the questions of a job that needs your input |
 | `/factory:approve <job-id>` | Merges a job that is waiting for you |
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
@@ -76,6 +77,7 @@ New tickets go at the end, each only once. Reorder the lines as you like: the fi
 - source: linear
 - project: ENG
 - label: software-factory
+- intake: 1h
 - update: yes
 ```
 
@@ -92,7 +94,9 @@ claude mcp add --transport http linear https://mcp.linear.app/mcp
 claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 ```
 
-- **`label`**: only tickets with this label get in, also with `/factory:run ENG-12`. It is `software-factory` unless you set another. Put it on a ticket when you want the factory to take it. New tickets are added to the backlog if they are open and nobody has started them, most urgent first if the tool has priorities, then oldest first.
+- **Automatic intake** looks for new tickets every hour. It takes open ones with the `software-factory` label that nobody has started, adds them to the backlog, and checks if each is ready. Clear ones wait under "Ready" for `/factory:next`. Unclear ones wait with questions. It never starts a build. Set another `label` or interval (`intake: 15m`, or `off`) in the settings, or run `/factory:intake` to look now.
+- **The schedule lives in your Claude Code session.** Any factory command except `board` and `init` starts it, and it stops when the session closes. Use auto mode for it: otherwise a run stops at the first permission prompt until you answer.
+- **A ticket that you send needs no label**: `/factory:run ENG-12`, or a line that you add to the backlog.
 - **Unclear tickets** wait for your answer. Use `/factory:answer`, or edit the ticket and run `/factory:answer <job-id>` alone. Questions are never posted on the ticket.
 - **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory doesn't mark a ticket in Linear, Jira or another tool done. The default is `no`: tickets are read and never changed.
 - Only the title and description are read, not comments or attachments.
@@ -100,7 +104,7 @@ claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 
 ## Before you use it
 
-- **It uses a lot of your plan.** A job runs at least seven agents, and up to fifteen agent runs if it needs both fix rounds. Each time you answer questions, intake runs once more. Intake runs on Opus 5.6 at high effort.
+- **It uses a lot of your plan.** A job runs at least seven agents, and up to fifteen agent runs if it needs both fix rounds. Each time you answer questions, intake runs once more. Intake runs on Opus 5.6 at high effort, once for every labelled ticket, even if you never build it.
 - **It runs your project's commands** and pushes branches to GitHub under your account.
 - **Merging can deploy.** The factory never deploys by itself, but your project may do so when its main branch changes.
 - **`merge: auto` merges with nobody looking.** It is off by default. When you turn it on in `.claude/factory.md`, the approver may merge small, low-risk jobs. Changes to auth, payments, data formats, dependencies, CI or permissions still go to you. That is a judgment by a model, not a guarantee: keep branch protection on.

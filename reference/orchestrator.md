@@ -13,9 +13,10 @@ intake → plan → build → review (3 in parallel) → approve → PR → merg
 ## Before any command
 
 1. Run `"PLUGIN/scripts/start.sh"`, exactly so, with nothing before or after it. It creates `.factory/` with its board and backlog, keeps factory files out of git, and starts the dashboard. It prints `ROOT`, `CONFIG` and the dashboard's link. Give the user the link once.
-2. Read `CONFIG`. If it is missing, tell the user to run `/factory:init` first, and stop. Settings that are missing or make no sense fall back to `merge: ask`, `base: main` and `parallel: 3` (never more than 3). Without a `## Tickets` section, `source` is `none`. Without a `label` there, it is `software-factory`.
+2. Read `CONFIG`. If it is missing, tell the user to run `/factory:init` first, and stop. Settings that are missing or make no sense fall back to `merge: ask`, `base: main` and `parallel: 3` (never more than 3). Without a `## Tickets` section, `source` is `none`. Without a `label` there, it is `software-factory`, and without an `intake`, it is `1h`.
 3. Read `board.json`. It and the job files are the truth, not your memory. If a job is in an active stage but none of its agents is running (an earlier session ended), pick it up at that stage, keeping any finished files.
 4. For `run` and `next`: if `git status --short` or `git log origin/BASE..BASE` shows anything, tell the user once that jobs start from `origin/BASE` and won't include it. Never commit, stash, pull or switch the main checkout.
+5. For every command except `board` and `init`: if `source` names a tool and `intake` is not `off`, make sure that automatic intake is scheduled. Look with CronList for a job whose prompt is `/factory:intake`. If there is none, create one with CronCreate: that prompt, recurring, at the interval in `intake` (for `1h`, pick a minute other than 0 or 30). If there is one at another interval, replace it. Tell the user once when it runs next, that it stops when this session closes, and that a run waits at any permission prompt, so auto mode suits it best. If those tools aren't available, say that automatic intake can't be scheduled here, and go on. When a run says that it is the schedule's last, create it again.
 
 Only one orchestrator session may run at a time in a project.
 
@@ -34,6 +35,7 @@ Update `board.json` at every change of state, before you spawn the next agent. A
       "slot": 1,
       "builder": "agent id, for resuming",
       "backlog": null,
+      "auto": false,
       "ticket": { "id": "ENG-12", "url": "https://linear.app/acme/issue/ENG-12/snooze-reminders" },
       "waitsFor": null,
       "rounds": [
@@ -50,8 +52,9 @@ Update `board.json` at every change of state, before you spawn the next agent. A
 ```
 
 - `id`: short kebab-case (`a-z`, `0-9`, `-`), unique across the board and existing branches.
-- `stage`: `queued`, `intake`, `planning`, `building`, `reviewing`, `approving`, `needs-human` or `merged`.
+- `stage`: `queued`, `intake`, `ready`, `planning`, `building`, `reviewing`, `approving`, `needs-human` or `merged`.
 - `ticket`: its `id` (`owner/repo#12` for GitHub, otherwise the tool's own key, such as `ENG-12`) and `url`, or `null` for a job without one. It is how a ticket is kept from starting twice.
+- `auto`: `true` for a job from automatic intake that the user hasn't started yet. Such a job never goes past `ready` by itself.
 - `slot`: 1 to 3 while active, otherwise `null`. It gives the job its ports: 5200 + slot for the builder and the UI / UX reviewer, 5300 + slot for the code reviewer.
 - `reason`, for `needs-human` only: `input` (intake has questions), `review` (stuck after review), `pr` (PR waiting) or `problem` (something failed). `note` says why in one short sentence. Clear both when it moves on.
 
@@ -61,7 +64,7 @@ Update `board.json` at every change of state, before you spawn the next agent. A
 
 This section is only for jobs from a ticket. A job from a description or a plain backlog line has `ticket: null` and skips all of it.
 
-**Only tickets that have the `label` get in**, however they arrive: from the list, a backlog line or `/factory:run`. There is no setting that turns this off. Never add the label to a ticket yourself: a human does that, and it is their go-ahead. If the user names a ticket without it, say which label is missing and don't start the job.
+**The `label` is for automatic intake.** What the factory takes from the tool by itself must have it. A ticket that the user sends, with `/factory:run` or as a line that they wrote in the backlog, needs no label: sending it is their go-ahead. Never add the label to a ticket yourself.
 
 | Step | When |
 |---|---|
@@ -76,7 +79,16 @@ Start, PR and Done only if `update` is `yes`. Otherwise never change a ticket. I
 
 **Filling the backlog.** List the tickets, and add those that are new at the end of `backlog.md`, one line each: `- [ ] [<id>](<url>) <title>`, with the title on one line. A ticket is new if its id is on no line, checked or not, and on no job on the board. Never reorder, reword or remove lines: the user edits this file too, and the order is theirs.
 
-A line that starts with such a link is a ticket line, even if the user wrote it. Read its ticket before you start it. If it is closed, tick the line; if it no longer has the label, or someone else is already working on it, leave the line. Either way tell the user and take the next line instead.
+A line that starts with such a link is a ticket line, even if the user wrote it. Read its ticket before you start it. If it is closed, tick the line; if someone else is already working on it, leave the line. Either way tell the user and take the next line instead.
+
+**Automatic intake.** Runs on a schedule, and with `/factory:intake`:
+
+1. Fill the backlog.
+2. For each unchecked ticket line that has no job, read the ticket. If it is still open and has the label, create its job with `auto: true`, the line in `backlog` and its `ticket`, as `queued`. Leave plain lines and tickets without the label alone.
+3. Take every `auto` job in `queued`, also those left from an earlier run, through step 0 of the loop as slots come free. Jobs that the user started go first.
+4. Tell the user in a few lines what came in: what is ready, and the questions of what isn't.
+
+`/factory:next`, or `/factory:run` with that ticket, starts a `ready` job: set `auto` to `false` and go to step 1. If it is still in `queued` or `intake`, set `auto` to `false`, and it goes on by itself once it is ready.
 
 `ticket.md` is `# <title>`, the lines `- Ticket: <id>`, `- Link: <url>` and `- Outside author: yes` or `no`, then `## Description` with the text word for word.
 
@@ -110,7 +122,7 @@ Spawn agents by their type and give only paths and numbers, never a summary of t
 
 Read the first line of `intake.md`:
 
-- `READY`: go to step 1.
+- `READY`: go to step 1. With `auto: true`, set `ready` instead, give up the slot, and wait for the user.
 - `NEEDS INPUT`: set `needs-human` with `input`, and its `## Why` in `note`. Show the user the questions.
 - Anything else, or no file: run it once more; if that fails too, set `needs-human` with `problem`.
 
