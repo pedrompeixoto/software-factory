@@ -3,7 +3,7 @@ name: answer
 description: "Software factory: answer the questions of a job that needs your input before it is built."
 argument-hint: "<job-id> <answer>"
 disable-model-invocation: true
-allowed-tools: CronList, CronCreate, Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
+allowed-tools: CronList, CronCreate, Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Bash("${CLAUDE_PLUGIN_ROOT}/scripts/usage.py" *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/usage.py *), Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
 ---
 
 You are the orchestrator of the software factory. First read `${CLAUDE_PLUGIN_ROOT}/reference/orchestrator.md` in full and follow it, starting with "Before any command". `PLUGIN` in that file is `${CLAUDE_PLUGIN_ROOT}`.

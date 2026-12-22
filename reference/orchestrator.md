@@ -116,6 +116,14 @@ At most `parallel` jobs are active (intake, planning, building, reviewing or app
 
 Spawn agents by their type and give only paths and numbers, never a summary of the conversation. Every agent gets `CONFIG`, `BASE` and `JOB`. Do not use the Agent tool's own worktree isolation.
 
+**Usage.** Each time a factory agent finishes, run this once, before you move the job on. That includes resumed and repeated runs, and those that failed:
+
+```sh
+"PLUGIN/scripts/usage.py" "JOB" <agent> <agent-id> <duration_ms>
+```
+
+`<agent>` is its type without `factory:`, such as `review-code`. Its ID and `duration_ms` are in the message that says it has finished. Leave the duration out if there is none. Don't use the `subagent_tokens` in that message: it is not a total. The script finds the tokens itself and keeps them in `JOB/usage.json` for the dashboard. If it fails, carry on: numbers never hold up a job. Never write or estimate them by hand.
+
 ### 0. Intake
 
 `git fetch origin BASE`. Create `.factory/jobs/<job-id>/` and set `intake`. Save the job in files before you spawn anything: the user's description or plain backlog line, word for word, in `request.md`; for a job from a ticket, the ticket in `ticket.md`, and `request.md` only if the user added something. Then spawn `factory:intake`.
@@ -201,7 +209,7 @@ Never force-push, bypass branch protection, or deploy anything. Merging can trig
 For a job that waits with `input`, go to **Answer** instead.
 
 1. Append the feedback, word for word, to `.factory/jobs/<job-id>/feedback.md` under a dated heading.
-2. Move the old `round-*` folders and `decision.md` into `attempt-<k>/` in the job folder, so stale verdicts can't count. Set `rounds` to `[]` and clear `reason` and `note`. Keep `pr`: the same PR is updated later.
+2. Move the old `round-*` folders and `decision.md` into `attempt-<k>/` in the job folder, so stale verdicts can't count. Leave `usage.json` where it is, so that all attempts count. Set `rounds` to `[]` and clear `reason` and `note`. Keep `pr`: the same PR is updated later.
 3. When a slot is free and its files overlap no active job, set `building`, resume the builder pointing at `feedback.md` (or spawn a new one), and go on from step 4 with round 1. If the job stopped before it had a worktree, a spec or a `READY` from intake, start at that step instead.
 
 ## Reporting

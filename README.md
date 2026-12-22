@@ -120,14 +120,13 @@ In your project:
 | `.factory/` | Board, backlog, specs and reviews | No, excluded locally |
 | `.claude/worktrees/` | A working copy for each job | No, excluded locally |
 
-In this repo, `reference/orchestrator.md` is the loop, `agents/` has the seven agents, `skills/` has the commands, and `scripts/start.sh` prepares a project and starts its dashboard.
+In this repo, `reference/orchestrator.md` is the loop, `agents/` has the seven agents, `skills/` has the commands, `scripts/start.sh` prepares a project and starts its dashboard, and `scripts/usage.py` counts the tokens and time of each agent.
 
-The dashboard is a small local web server that only your computer can reach. It shows the project's folder name in its header and browser tab, so you can tell several projects apart. It keeps running after you close Claude Code. To stop it, run `kill $(cat .factory/server.pid)` in the project.
+The dashboard is a small local web server that only your computer can reach. It shows the project's folder name in its header and browser tab, so you can tell several projects apart. A job's Usage tab shows the tokens and time of each agent that has finished. They are read from Claude Code's logs on this computer, and don't include the tokens of the session that runs the loop. The dashboard keeps running after you close Claude Code. To stop it, run `kill $(cat .factory/server.pid)` in the project.
 
 ## Roadmap
 
 - [ ] Configurable factory: choose the stages, reviewers, models and number of fix rounds. Project rules, checks, the merge mode and parallel jobs can already be set in `.claude/factory.md`.
-- [ ] Observability: time and cost per job
 
 ## Develop
 
