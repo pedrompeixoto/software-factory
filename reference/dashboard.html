@@ -9,57 +9,86 @@
   /* Dark only */
   :root {
     color-scheme: dark;
-    --bg: #0f1115; --surface: #171a21; --raised: #222631; --border: #2c313c; --strong: #5a6170;
-    --text: #e6e8ee; --muted: #9aa1ae; --accent: #f5a524; --done: #4ade80; --danger: #f87171;
+    --bg: #0e0e10; --surface: #161618; --raised: #1f1f22; --border: #2a2a2e; --strong: #74747d;
+    --text: #ececef; --muted: #a3a3ab; --human: #f5a524; --focus: #7ab8ff; --done: #4ade80; --danger: #f87171;
     font: 14px/1.45 system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
   a { color: inherit; text-underline-offset: 3px; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 
-  header { display: flex; align-items: baseline; gap: 12px; padding: 20px 24px 12px; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 24px 28px 14px; }
   h1 { font-size: 16px; margin: 0; }
   #status { color: var(--muted); }
   #status.bad { color: var(--danger); }
 
-  #board { display: grid; grid-template-columns: repeat(9, minmax(190px, 1fr)); gap: 12px; padding: 0 24px 24px; overflow-x: auto; }
-  .col h2 { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
-  .col.alert h2 { color: var(--accent); border-color: var(--accent); }
+  #board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; padding: 0 28px 28px; }
+  .col h2 { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 12px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
+  .col.alert h2 { color: var(--human); border-color: var(--human); }
 
-  .card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 8px; }
+  .card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
   .card:hover { background: var(--raised); }
-  .card.needs-human { border-color: var(--accent); }
-  .card.merged { color: var(--muted); }
+  .card.needs-human { border-color: var(--human); }
   .title { font-weight: 600; overflow-wrap: anywhere; }
-  .title::after { content: ''; position: absolute; inset: 0; border-radius: 8px; }
-  .branch { color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
-  .why { margin-top: 10px; overflow-wrap: anywhere; }
-  .why b { display: block; color: var(--accent); }
-  .pr { position: relative; z-index: 1; display: inline-block; margin-top: 8px; }
+  .title::after { content: ''; position: absolute; inset: 0; border-radius: 10px; cursor: pointer; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-top: 8px; }
+  .stage { padding: 1px 8px; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .card time, .card .icon { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
+  .sub { color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
+  .why { margin-top: 12px; overflow-wrap: anywhere; }
+  .why b { display: block; color: var(--human); }
+  .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; color: var(--muted); }
+  .links > * { min-width: 0; overflow-wrap: anywhere; }
+  .links a { position: relative; z-index: 1; color: var(--text); }
 
-  .round { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; }
-  .round > span:first-child { color: var(--muted); width: 14px; }
-  .chip { padding: 1px 7px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
-  .chip.running { border: 1px dashed var(--strong); animation: pulse 1.6s ease-in-out infinite; }
-  .chip.pass { color: var(--done); border-color: transparent; background: #4ade802e; }
-  .chip.changes { color: var(--danger); border-color: transparent; background: #f8717124; }
+  .bar { display: flex; align-items: center; gap: 4px; height: 6px; margin-top: 14px; }
+  .bar span { flex: 1; height: 3px; border-radius: 3px; background: #3a3a40; }
+  .bar .done { background: var(--muted); }
+  .bar .current { height: 6px; background: var(--focus); }
+  .needs-human .bar .current { background: var(--human); }
+
+  .round { display: flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+  .round > :first-child { margin-right: 2px; }
+  .icon { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 50%; font-size: 11px; line-height: 1; }
+  .icon.running { border: 1px dashed var(--strong); color: var(--text); animation: pulse 1.6s ease-in-out infinite; }
+  .icon.pass { color: var(--done); border-color: transparent; background: #4ade802e; }
+  .icon.changes { color: var(--danger); border-color: transparent; border-radius: 5px; background: #f8717124; }
+
+  .card.merged { display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 9px 8px; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+  .card.merged:hover { background: var(--raised); }
+  .merged .title { flex: 1; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  summary { color: var(--muted); padding: 9px 8px; cursor: pointer; }
+  summary:hover { color: var(--text); }
   @keyframes pulse { 50% { opacity: .5; } }
+  @keyframes slide { from { transform: translateX(100%); } }
 
-  #empty { padding: 48px 24px; color: var(--muted); }
+  #empty { padding: 48px 28px; color: var(--muted); }
 
-  dialog { width: min(760px, 100vw); max-width: none; height: 100vh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  dialog { width: min(760px, 100%); max-width: none; height: 100vh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  dialog[open] { animation: slide .2s ease-out; }
   dialog::backdrop { background: #0008; }
   .panel { display: flex; flex-direction: column; height: 100%; }
-  .panel-head { display: flex; justify-content: space-between; gap: 16px; padding: 20px 24px 8px; }
-  .panel-head h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
-  .panel-head button { color: var(--muted); padding: 0 4px; }
-  #files { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 4px 24px 0; border-bottom: 1px solid var(--border); }
+  .panel-head { padding: 22px 28px 14px; }
+  .panel-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .panel-top h2 { font-size: 16px; margin: 0; max-height: 6em; overflow-y: auto; overflow-wrap: anywhere; }
+  .panel-top button { color: var(--muted); padding: 0 4px; }
+  .panel-top button:hover { color: var(--text); }
+  #facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; color: var(--muted); }
+  #facts > * { min-width: 0; overflow-wrap: anywhere; }
+  #facts .links { margin: 0; }
+  #files { display: flex; flex-wrap: wrap; gap: 4px 16px; max-height: 35vh; overflow-y: auto; padding: 4px 28px; border-bottom: 1px solid var(--border); }
+  #files > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  #files > div > span { color: var(--muted); font-size: 12px; font-weight: 600; }
   #files button { color: var(--muted); padding: 6px 0; border-bottom: 2px solid transparent; }
-  #files button[aria-pressed=true] { color: var(--text); border-color: var(--accent); }
-  #doc { flex: 1; overflow: auto; padding: 16px 24px 40px; overflow-wrap: anywhere; }
+  #files button:hover { color: var(--text); }
+  #files button[aria-pressed=true] { color: var(--text); border-color: var(--focus); }
+  #doc { flex: 1; overflow: auto; padding: 18px 28px 44px; overflow-wrap: anywhere; }
+  #doc:focus-visible { outline-offset: -2px; }
+  #doc > :not(pre) { max-width: 70ch; }
   #doc h1, #doc h2, #doc h3 { font-size: 15px; margin: 22px 0 6px; }
   #doc h1 { font-size: 18px; margin-top: 4px; }
   #doc p { margin: 8px 0; }
@@ -71,11 +100,12 @@
   .verdict.bad { color: var(--danger); }
 
   @media (max-width: 900px) {
-    #board { grid-template-columns: 1fr; }
+    #board { grid-template-columns: minmax(0, 1fr); padding: 0 16px 16px; }
     .col.none { display: none; }
+    header, #empty, .panel-head, #files, #doc { padding-left: 16px; padding-right: 16px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .chip.running { animation: none; }
+    .icon.running, dialog[open] { animation: none; }
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   }
 </style>
@@ -88,7 +118,10 @@
 </main>
 <dialog id="dialog" aria-labelledby="job-title">
   <div class="panel">
-    <div class="panel-head"><h2 id="job-title"></h2><button id="close">Close</button></div>
+    <div class="panel-head">
+      <div class="panel-top"><h2 id="job-title"></h2><button id="close" autofocus>Close</button></div>
+      <div id="facts"></div>
+    </div>
     <div id="files"></div>
     <div id="doc"></div>
   </div>
@@ -99,9 +132,13 @@ const STAGES = [
   ['queued', 'Queued'], ['intake', 'Intake'], ['ready', 'Ready'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
   ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'],
 ]
+const ACTIVE = ['intake', 'planning', 'building', 'reviewing', 'approving'] // one for each of STEPS
+const GROUPS = [['Needs you', ['needs-human']], ['Up next', ['queued', 'ready']], ['In progress', ACTIVE], ['Merged', ['merged']]]
+const STEPS = ['Intake', 'Plan', 'Build', 'Review', 'Approve']
+const RECENT = 5 // merged jobs to show before "older"
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
 const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
-const MARKS = { pass: '✓ ', changes: '✕ ' }
+const MARKS = { pass: '✓', changes: '✕', running: '●', waiting: '–' }
 const $ = (id) => document.getElementById(id)
 
 /** Creates an element. Text is always set as text, never as HTML. */
@@ -110,6 +147,16 @@ function el(tag, props = {}, ...children) {
   node.append(...children.filter((c) => c != null))
   return node
 }
+
+/** Makes a node one image to a screen reader, with a name. */
+function image(node, name) {
+  node.setAttribute('role', 'img')
+  node.setAttribute('aria-label', name)
+  return node
+}
+
+const isHttps = (url) => /^https:\/\//.test(url ?? '')
+const stageName = (job) => STAGES.find(([stage]) => stage === job.stage)?.[1] ?? job.stage
 
 const get = async (path) => {
   const res = await fetch(path, { cache: 'no-store' })
@@ -122,50 +169,130 @@ const get = async (path) => {
 let jobs = []
 let lastBoard = ''
 
-function card(job) {
-  const node = el('article', { className: `card ${job.stage}` })
-  node.style.viewTransitionName = `job-${job.id}`
-  const title = el('button', { className: 'title', textContent: job.title || job.id, onclick: () => openJob(job.id) })
-  title.dataset.job = job.id
-  node.append(title)
-  if (job.branch) node.append(el('div', { className: 'branch mono', textContent: job.branch }))
-  if (job.ticket?.id) {
-    const link = /^https:\/\//.test(job.ticket.url ?? '')
-    node.append(link
-      ? el('a', { className: 'pr', href: job.ticket.url, target: '_blank', rel: 'noopener', textContent: job.ticket.id })
-      : el('div', { className: 'branch', textContent: job.ticket.id }))
+/** The number of steps done, and if the next one is where the job is now. */
+function progress(job) {
+  if (job.stage === 'queued') return [job.waitsFor ? 2 : 0, false]
+  if (job.stage === 'ready') return [1, false]
+  if (job.stage !== 'needs-human') return [ACTIVE.indexOf(job.stage), true]
+  const known = { input: 0, review: 3, pr: 4 }[job.reason]
+  if (known != null) return [known, true]
+  // The board doesn't say where a job failed: guess from what it has
+  if (job.rounds?.length) return [3, true]
+  return job.branch ? [2, true] : [0, false]
+}
+
+function progressBar(job) {
+  const [done, lit] = progress(job)
+  const name = lit ? `${STEPS[done]}, step ${done + 1} of ${STEPS.length}` : `${STEPS.slice(0, done).join(' and ') || 'no steps'} done`
+  return image(el('div', { className: 'bar' }, ...STEPS.map((_, i) =>
+    el('span', { className: i < done ? 'done' : i === done && lit ? 'current' : '' }))), `Progress: ${name}`)
+}
+
+function ago(date) {
+  const minutes = Math.floor((Date.now() - new Date(date)) / 60000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+  const days = Math.floor(hours / 24)
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`
+}
+
+function age(job) {
+  // Browsers also read a date into text such as "job 12", so check the format first
+  const date = new Date(/^\d{4}-\d\d-\d\d/.test(job.updated) ? job.updated : NaN)
+  if (isNaN(date)) return null
+  return el('time', { dateTime: date.toISOString(), title: date.toLocaleString(), textContent: ago(date) })
+}
+
+function updateAges() {
+  for (const node of document.querySelectorAll('time')) {
+    const text = ago(node.dateTime)
+    if (node.textContent !== text) node.textContent = text
   }
-  if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'branch', textContent: `Waits for ${job.waitsFor}` }))
-  ;(job.rounds ?? []).forEach((round, i) => {
-    const row = el('div', { className: 'round' }, el('span', { textContent: i + 1, title: `Round ${i + 1}` }))
-    for (const [key, name] of REVIEWERS) {
-      const state = ['pass', 'changes', 'running'].includes(round[key]) ? round[key] : 'waiting'
-      row.append(el('span', { className: `chip ${state}`, textContent: (MARKS[state] ?? '') + name, title: `${name}: ${state}` }))
-    }
-    node.append(row)
-  })
+}
+
+/** The ticket and the PR, or null without either. Only https:// addresses become links. */
+function links(job) {
+  const link = (key, href, textContent) => {
+    const a = el('a', { href, target: '_blank', rel: 'noopener', textContent })
+    a.dataset.key = key
+    a.dataset.job = job.id
+    return a
+  }
+  const { id, url } = job.ticket ?? {}
+  const ticket = id ? (isHttps(url) ? link('ticket', url, id) : el('span', { textContent: id })) : null
+  const pr = isHttps(job.pr) ? link('pr', job.pr, 'Open PR') : null
+  return ticket || pr ? el('div', { className: 'links' }, ticket, pr) : null
+}
+
+function latestRound(job) {
+  const round = job.rounds?.at(-1)
+  if (!round) return null
+  return el('div', { className: 'round' }, el('span', { textContent: `Round ${job.rounds.length}` }), ...REVIEWERS.map(([key, name]) => {
+    const state = ['pass', 'changes', 'running'].includes(round[key]) ? round[key] : 'waiting'
+    const text = `${name}: ${state}`
+    return image(el('span', { className: `icon ${state}`, textContent: MARKS[state], title: text }), text)
+  }))
+}
+
+function card(job) {
+  const merged = job.stage === 'merged'
+  const name = job.title || job.id
+  const title = el('button', { className: 'title', textContent: name, title: merged ? name : '' })
+  title.dataset.key = 'title'
+  title.dataset.job = job.id
+  const node = el('article', { className: `card ${job.stage}`, onclick: (e) => e.target.closest('a') || openJob(job.id) }, title)
+  node.style.viewTransitionName = `job-${job.id}`
+  if (merged) {
+    node.append(age(job) ?? '')
+    return node
+  }
+  node.append(el('div', { className: 'meta' }, el('span', { className: 'stage', textContent: stageName(job) }), age(job)), progressBar(job))
+  node.append(latestRound(job) ?? '')
+  if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'sub', textContent: `Waits for ${job.waitsFor}` }))
   if (job.stage === 'needs-human') {
     node.append(el('div', { className: 'why' }, el('b', { textContent: REASONS[job.reason] ?? 'Needs you' }), job.note))
   }
-  if (/^https:\/\//.test(job.pr ?? '')) {
-    node.append(el('a', { className: 'pr', href: job.pr, target: '_blank', rel: 'noopener', textContent: 'Open PR' }))
-  }
+  node.append(links(job) ?? '')
   return node
 }
 
+function mergedRows(list, open) {
+  const rows = list.map(card)
+  if (rows.length <= RECENT) return rows
+  const summary = el('summary', { textContent: `${rows.length - RECENT} older` })
+  summary.dataset.key = 'older'
+  return [...rows.slice(0, RECENT), el('details', { id: 'older', open }, summary, ...rows.slice(RECENT))]
+}
+
+/** Focuses a part of a job on the board, or its title if that part is gone, or "older" if the job is hidden there. */
+function focusJob(id, key = 'title') {
+  const nodes = [...$('board').querySelectorAll('[data-job]')].filter((n) => n.dataset.job === id)
+  const visible = nodes.filter((n) => n.checkVisibility())
+  const node = visible.find((n) => n.dataset.key === key) ?? visible[0] ?? nodes[0]?.closest('details')?.querySelector('summary')
+  node?.focus()
+}
+
 function renderBoard() {
-  const focused = document.activeElement?.dataset?.job
-  $('board').replaceChildren(...STAGES.map(([stage, name]) => {
-    const list = jobs.filter((j) => j.stage === stage)
-    if (stage === 'merged') list.reverse() // newest first
-    const cls = `col${list.length ? '' : ' none'}${stage === 'needs-human' && list.length ? ' alert' : ''}`
-    return el('section', { className: cls }, el('h2', {}, name, el('span', { textContent: list.length || '' })), ...list.map(card))
+  const active = document.activeElement
+  const { job, key } = $('board').contains(active) ? active.dataset : {}
+  const olderOpen = $('older')?.open ?? false
+  $('board').replaceChildren(...GROUPS.map(([name, stages]) => {
+    const list = jobs.filter((j) => stages.includes(j.stage))
+    const merged = name === 'Merged'
+    if (merged) list.reverse() // newest first
+    const cls = `col${list.length ? '' : ' none'}${name === 'Needs you' && list.length ? ' alert' : ''}`
+    return el('section', { className: cls }, el('h2', {}, name, el('span', { textContent: list.length || '' })),
+      ...(merged ? mergedRows(list, olderOpen) : list.map(card)))
   }))
   $('empty').hidden = jobs.length > 0
-  if (focused) document.querySelector(`[data-job="${CSS.escape(focused)}"]`)?.focus()
+  if (job) focusJob(job, key)
+  else if (key === 'older') $('older')?.querySelector('summary').focus()
 }
 
 async function poll() {
+  updateAges()
   try {
     const text = await get('board.json')
     if (text !== lastBoard) {
@@ -176,7 +303,7 @@ async function poll() {
       else document.startViewTransition(renderBoard)
     }
     const waiting = jobs.filter((j) => j.stage === 'needs-human').length
-    const active = jobs.filter((j) => ['intake', 'planning', 'building', 'reviewing', 'approving'].includes(j.stage)).length
+    const active = jobs.filter((j) => ACTIVE.includes(j.stage)).length
     $('status').className = ''
     $('status').textContent = `${active} active${waiting ? `, ${waiting} waiting for you` : ''}`
     document.title = waiting ? `(${waiting}) Software Factory` : 'Software Factory'
@@ -190,17 +317,56 @@ async function poll() {
 
 // ---- Job files -----------------------------------------------------------
 
-let open = null // { id, file, text, files }
+let open = null // { id, file, text, files, facts }
 
 const pathsOf = (job) => [
   ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Build', 'build.md'],
-  ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [`${i + 1} ${name}`, `round-${i + 1}/review-${key}.md`])),
+  ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
   ['Decision', 'decision.md'], ['Feedback', 'feedback.md'],
 ]
 
+/** Replaces the content of a part of the panel. Focus stays on the same item, or goes to Close if that is gone. */
+function replaceInPanel(parent, ...nodes) {
+  const active = document.activeElement
+  const key = parent.contains(active) ? active.dataset.key : null
+  parent.replaceChildren(...nodes)
+  if (key) ([...parent.querySelectorAll('[data-key]')].find((n) => n.dataset.key === key) ?? $('close')).focus()
+}
+
+function showFacts(job) {
+  const facts = JSON.stringify([job.stage, job.ticket, job.pr, job.branch])
+  if (facts === open.facts) return
+  open.facts = facts
+  replaceInPanel($('facts'), el('span', { className: 'stage', textContent: stageName(job) }), links(job) ?? '',
+    job.branch ? el('span', { className: 'mono', textContent: job.branch }) : '')
+}
+
+/** One button for each file, with the reviews of a round in a group. */
+function fileList(found, shown, choose) {
+  const out = []
+  let group = null
+  for (const f of found) {
+    const b = el('button', { textContent: f.name, onclick: () => choose(f.path) })
+    b.dataset.key = f.path
+    b.setAttribute('aria-pressed', f === shown)
+    if (!f.round) { out.push(b); continue }
+    if (group?.dataset.round !== f.round) {
+      const id = f.round.toLowerCase().replace(' ', '-')
+      group = el('div', {}, el('span', { id, textContent: f.round }))
+      group.dataset.round = f.round
+      group.setAttribute('role', 'group')
+      group.setAttribute('aria-labelledby', id)
+      out.push(group)
+    }
+    group.append(b)
+  }
+  return out
+}
+
 function openJob(id) {
-  open = { id, file: null, text: null, files: '' }
+  open = { id, file: null, text: null, files: '', facts: '' }
   $('job-title').textContent = jobs.find((j) => j.id === id)?.title || id
+  $('facts').replaceChildren()
   $('files').replaceChildren()
   $('doc').replaceChildren(el('p', { textContent: 'Loading…' }))
   $('dialog').showModal()
@@ -211,9 +377,10 @@ async function loadFiles() {
   const current = open
   const job = jobs.find((j) => j.id === current?.id)
   if (!job) return
+  showFacts(job)
   const base = `jobs/${encodeURIComponent(job.id)}/`
-  const found = (await Promise.all(pathsOf(job).map(async ([name, path]) => {
-    try { return { name, path, text: await get(base + path) } } catch { return null }
+  const found = (await Promise.all(pathsOf(job).map(async ([name, path, round]) => {
+    try { return { name, path, round, text: await get(base + path) } } catch { return null }
   }))).filter(Boolean)
   if (open !== current) return
   if (!found.length) {
@@ -225,11 +392,7 @@ async function loadFiles() {
   const key = found.map((f) => f.path).join() + shown.path
   if (key !== current.files) {
     current.files = key
-    $('files').replaceChildren(...found.map((f) => {
-      const b = el('button', { textContent: f.name, onclick: () => { current.file = f.path; loadFiles() } })
-      b.setAttribute('aria-pressed', f === shown)
-      return b
-    }))
+    replaceInPanel($('files'), ...fileList(found, shown, (path) => { current.file = path; loadFiles() }))
   }
   const id = shown.path + '\n' + shown.text
   if (id !== current.text) {
@@ -240,7 +403,11 @@ async function loadFiles() {
 
 $('close').onclick = () => $('dialog').close()
 $('dialog').onclick = (e) => e.target === $('dialog') && $('dialog').close()
-$('dialog').onclose = () => (open = null)
+$('dialog').onclose = () => {
+  const id = open?.id
+  open = null
+  focusJob(id) // the browser can't, if the board was rendered again meanwhile
+}
 
 // ---- Markdown: just what the job files use ---------------------------------
 
