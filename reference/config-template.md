@@ -13,15 +13,15 @@ base: the branch jobs start from and merge into. parallel: 1 to 3 jobs at once. 
 
 ## Tickets
 
-- source: backlog
+- source: none
 - project:
-- label: factory
+- label: software-factory
 - update: no
 
-<!-- Where /factory:next gets jobs from, and what /factory:run can take by its number, key or link.
-source: `backlog` (.factory/backlog.md), `github` (GitHub Issues, through `gh`), or the name of an MCP server connected to Claude Code, such as `linear` or `jira`.
+<!-- The tool that also fills .factory/backlog.md, where /factory:next takes its jobs. /factory:run can take its tickets by number, key or link.
+source: `none`, `github` (GitHub Issues, through `gh`), or the name of an MCP server connected to Claude Code, such as `linear` or `jira`.
 project: github: owner/repo, or empty for this repo. Otherwise the team, project or board, such as ENG.
-label: take only tickets with this label. `none` takes every open one, which on a public repo means that strangers can start jobs.
+label: only tickets with this label get in, also with /factory:run. Adding it to a ticket is your go-ahead.
 update: `yes` lets the factory change tickets: in progress when a job starts, a link to the PR, done when it merges. -->
 
 ## Project

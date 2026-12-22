@@ -13,7 +13,7 @@ intake → plan → build → review (3 in parallel) → approve → PR → merg
 ## Before any command
 
 1. Run `"PLUGIN/scripts/start.sh"`, exactly so, with nothing before or after it. It creates `.factory/` with its board and backlog, keeps factory files out of git, and starts the dashboard. It prints `ROOT`, `CONFIG` and the dashboard's link. Give the user the link once.
-2. Read `CONFIG`. If it is missing, tell the user to run `/factory:init` first, and stop. Settings that are missing or make no sense fall back to `merge: ask`, `base: main` and `parallel: 3` (never more than 3). Without a `## Tickets` section, jobs come from the backlog.
+2. Read `CONFIG`. If it is missing, tell the user to run `/factory:init` first, and stop. Settings that are missing or make no sense fall back to `merge: ask`, `base: main` and `parallel: 3` (never more than 3). Without a `## Tickets` section, `source` is `none`. Without a `label` there, it is `software-factory`.
 3. Read `board.json`. It and the job files are the truth, not your memory. If a job is in an active stage but none of its agents is running (an earlier session ended), pick it up at that stage, keeping any finished files.
 4. For `run` and `next`: if `git status --short` or `git log origin/BASE..BASE` shows anything, tell the user once that jobs start from `origin/BASE` and won't include it. Never commit, stash, pull or switch the main checkout.
 
@@ -57,27 +57,33 @@ Update `board.json` at every change of state, before you spawn the next agent. A
 
 ## Tickets
 
-`source` under `## Tickets` in `CONFIG` says where jobs come from: `backlog`, `github`, or an MCP server. Use only `gh` for GitHub and the MCP server's tools for the rest. Never call a tool's web API yourself or ask for an API key.
+`.factory/backlog.md` is the one queue of jobs, always. `source` under `## Tickets` in `CONFIG` says which tool also fills it: `none`, `github`, or an MCP server. Use only `gh` for GitHub and the MCP server's tools for the rest. Never call a tool's web API yourself or ask for an API key.
 
-This section is only for jobs from a ticket. A job from a description or a backlog line has `ticket: null` and skips all of it.
+This section is only for jobs from a ticket. A job from a description or a plain backlog line has `ticket: null` and skips all of it.
+
+**Only tickets that have the `label` get in**, however they arrive: from the list, a backlog line or `/factory:run`. There is no setting that turns this off. Never add the label to a ticket yourself: a human does that, and it is their go-ahead. If the user names a ticket without it, say which label is missing and don't start the job.
 
 | Step | When |
 |---|---|
-| **List** | `next`: open tickets that nobody has started, with the `label` (unless it is `none`), whose id has no job on the board. Most urgent first if the tool has priorities, then oldest first. |
-| **Read** | `run` with a ticket: its title and link, to create the job |
+| **List** | Filling the backlog: open tickets that nobody has started, with the `label`. Most urgent first if the tool has priorities, then oldest first. |
+| **Read** | Before a job is created from a ticket: its title, link, state and labels |
 | **Save** | Intake: write `JOB/ticket.md` |
 | **Start** | The job goes to `planning` for the first time: move the ticket to in progress |
 | **PR** | You opened its PR: comment with the link |
 | **Done** | The job is `merged`: move the ticket to done |
 
-Start, PR and Done only if `update` is `yes`. Otherwise never change a ticket. If one of them fails, tell the user and carry on: a ticket never holds up a job. If List, Read or Save fails, show why and stop.
+Start, PR and Done only if `update` is `yes`. Otherwise never change a ticket. If one of them fails, tell the user and carry on: a ticket never holds up a job. If List fails, show why and go on with the backlog as it is. If Read or Save fails, show why and don't start that job.
+
+**Filling the backlog.** List the tickets, and add those that are new at the end of `backlog.md`, one line each: `- [ ] [<id>](<url>) <title>`, with the title on one line. A ticket is new if its id is on no line, checked or not, and on no job on the board. Never reorder, reword or remove lines: the user edits this file too, and the order is theirs.
+
+A line that starts with such a link is a ticket line, even if the user wrote it. Read its ticket before you start it. If it is closed, tick the line; if it no longer has the label, or someone else is already working on it, leave the line. Either way tell the user and take the next line instead.
 
 `ticket.md` is `# <title>`, the lines `- Ticket: <id>`, `- Link: <url>` and `- Outside author: yes` or `no`, then `## Description` with the text word for word.
 
 **`github`.** `REPO` is `project`, or the repo of `origin` if that is empty. Refuse a ticket from another repo.
 
-- List: `gh issue list --repo 'REPO' --state open --label '<label>' --search 'sort:created-asc' --limit 100 --json number,title,url`, without `--label` for `none`.
-- Read: `gh issue view <number> --repo 'REPO' --json number,title,url,state`
+- List: `gh issue list --repo 'REPO' --state open --label '<label>' --search 'sort:created-asc' --limit 100 --json number,title,url`
+- Read: `gh issue view <number> --repo 'REPO' --json number,title,url,state,labels`
 - Save, so that the text is never retyped:
   ```sh
   gh api 'repos/REPO/issues/<number>' --jq 'if .pull_request then error("is a pull request") else "# \(.title)\n\n- Ticket: REPO#\(.number)\n- Link: \(.html_url)\n- Outside author: \(if .author_association | IN("OWNER","MEMBER","COLLABORATOR") then "no" else "yes" end)\n\n## Description\n\n\(.body // "None.")" end' > "JOB/ticket.md"
@@ -100,7 +106,7 @@ Spawn agents by their type and give only paths and numbers, never a summary of t
 
 ### 0. Intake
 
-`git fetch origin BASE`. Create `.factory/jobs/<job-id>/` and set `intake`. Save the job in files before you spawn anything: the user's description or backlog line, word for word, in `request.md`; for a job from a ticket, the ticket in `ticket.md`, and `request.md` only if the user added something. Then spawn `factory:intake`.
+`git fetch origin BASE`. Create `.factory/jobs/<job-id>/` and set `intake`. Save the job in files before you spawn anything: the user's description or plain backlog line, word for word, in `request.md`; for a job from a ticket, the ticket in `ticket.md`, and `request.md` only if the user added something. Then spawn `factory:intake`.
 
 Read the first line of `intake.md`:
 
@@ -172,7 +178,7 @@ One job at a time. In the job's worktree:
    `gh pr merge <number> --squash --match-head-commit "$(git rev-parse HEAD)"`
 5. Confirm with `gh pr view <number> --json state` that it is `MERGED`. If not (a merge queue or a required check, for example), `needs-human` with `pr`.
 6. Clean up from `ROOT`: `git worktree remove .claude/worktrees/<job-id>`, `git branch -D factory/<job-id>`, and `git push origin --delete factory/<job-id>` if the remote branch still exists. If the worktree won't go because it has changes, leave it and tell the user; don't force it.
-7. Set `merged`, tick the backlog line or mark the ticket done, and start any job that waited for this one.
+7. Set `merged`, tick the backlog line if there is one, mark the ticket done if there is one, and start any job that waited for this one.
 
 Never force-push, bypass branch protection, or deploy anything. Merging can trigger the project's own deployment.
 

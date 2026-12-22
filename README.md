@@ -41,8 +41,8 @@ This looks at your project and writes `.claude/factory.md`: how to set it up, wh
 | Command | What it does |
 |---|---|
 | `/factory:run <description>` | Creates a job from your own words and takes it through the loop. No ticket needed |
-| `/factory:run <ticket>` | Optional: the same, from a ticket: `#12`, `ENG-12` or its link |
-| `/factory:next [n]` | Starts the next `n` jobs from your backlog or ticketing tool |
+| `/factory:run <ticket>` | Optional: the same, from a ticket with the `software-factory` label: `#12`, `ENG-12` or its link |
+| `/factory:next [n]` | Adds new tickets to `.factory/backlog.md`, if you connected a tool, and starts its first `n` unchecked lines |
 | `/factory:answer <job-id> <answer>` | Answers the questions of a job that needs your input |
 | `/factory:approve <job-id>` | Merges a job that is waiting for you |
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
@@ -59,22 +59,29 @@ The session you start it from runs the loop, so keep it open. If it closes, star
 
 ## Tickets
 
-Tickets are optional. `/factory:run <description>` always works without one, whatever `source` says, and so does the local backlog if you keep `source: backlog`.
+Tickets are optional. `/factory:run <description>` always works without one, and so do your own lines in `.factory/backlog.md`.
 
-Jobs can also come from GitHub Issues, Linear, Jira or another tool. `/factory:init` asks which, or edit `## Tickets` in `.claude/factory.md`:
+The backlog is the one queue. `/factory:next` always takes its jobs from there, and GitHub Issues, Linear, Jira or another tool can fill it too:
+
+```md
+- [ ] Snooze reminders
+- [ ] [ENG-12](https://linear.app/acme/issue/ENG-12) Export reminders as CSV
+```
+
+New tickets go at the end, each only once. Reorder the lines as you like: the first unchecked one goes first. To skip a ticket, tick its line: if you delete it, it is added again. `/factory:init` asks which tool to use, or edit `## Tickets` in `.claude/factory.md`:
 
 ```md
 ## Tickets
 
 - source: linear
 - project: ENG
-- label: factory
+- label: software-factory
 - update: yes
 ```
 
 | `source` | `project` | Also needs |
 |---|---|---|
-| `backlog` (default) | | Lines in `.factory/backlog.md` |
+| `none` (default) | | |
 | `github` | `owner/repo`, or empty for this repo | `gh`, signed in |
 | An MCP server's name, such as `linear` or `jira` | Team, project or board, such as `ENG` | That server, connected to Claude Code |
 
@@ -85,7 +92,7 @@ claude mcp add --transport http linear https://mcp.linear.app/mcp
 claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 ```
 
-- **`label`**: `/factory:next` takes only open tickets with this label that nobody has started: `factory` if you don't set it, `none` for all. Urgent ones go first if the tool has priorities, then the oldest.
+- **`label`**: only tickets with this label get in, also with `/factory:run ENG-12`. It is `software-factory` unless you set another. Put it on a ticket when you want the factory to take it. New tickets are added to the backlog if they are open and nobody has started them, most urgent first if the tool has priorities, then oldest first.
 - **Unclear tickets** wait for your answer. Use `/factory:answer`, or edit the ticket and run `/factory:answer <job-id>` alone. Questions are never posted on the ticket.
 - **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory doesn't mark a ticket in Linear, Jira or another tool done. The default is `no`: tickets are read and never changed.
 - Only the title and description are read, not comments or attachments.
