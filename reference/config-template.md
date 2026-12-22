@@ -11,6 +11,19 @@ Every factory agent reads this file. Keep it short and true.
 <!-- merge: `ask` opens a PR and waits for /factory:approve. `auto` lets the approver merge low-risk jobs with nobody looking.
 base: the branch jobs start from and merge into. parallel: 1 to 3 jobs at once. -->
 
+## Models
+
+- intake: default
+- planner: default
+- builder: default
+- review-ui-ux: default
+- review-security: default
+- review-code: default
+- approver: default
+
+<!-- The Claude model of each factory agent: `default`, `opus`, `sonnet`, `haiku` or `fable`. Full model ids don't work here.
+default: the model that the plugin sets for that agent. -->
+
 ## Tickets
 
 - source: none

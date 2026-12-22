@@ -14,6 +14,8 @@ intake → plan → build → review (3 in parallel) → approve → PR → merg
 
 1. Run `"PLUGIN/scripts/start.sh"`, exactly so, with nothing before or after it. It creates `.factory/` with its board and backlog, keeps factory files out of git, and starts the dashboard. It prints `ROOT`, `CONFIG` and the dashboard's link. Give the user the link once.
 2. Read `CONFIG`. If it is missing, tell the user to run `/factory:init` first, and stop. Settings that are missing or make no sense fall back to `merge: ask`, `base: main` and `parallel: 3` (never more than 3). Without a `## Tickets` section, `source` is `none`. Without a `label` there, it is `software-factory`, and without an `intake`, it is `1h`.
+
+   `## Models` sets the model of each agent: the key `<key>` is for `factory:<key>`, and the value is `default`, `opus`, `sonnet`, `haiku` or `fable`. If the section or an entry is missing or empty, it is `default`; don't mention it. Any other value, also a full model id or `inherit`, counts as `default` too, and a key that is no agent's name is ignored. For these two, tell the user once which entry was ignored and which values or keys work. None of this stops a job.
 3. Read `board.json`. It and the job files are the truth, not your memory. If a job is in an active stage but none of its agents is running (an earlier session ended), pick it up at that stage, keeping any finished files.
 4. For `run` and `next`: if `git status --short` or `git log origin/BASE..BASE` shows anything, tell the user once that jobs start from `origin/BASE` and won't include it. Never commit, stash, pull or switch the main checkout.
 5. For every command except `board` and `init`: if `source` names a tool and `intake` is not `off`, make sure that automatic intake is scheduled. Look with CronList for a job whose prompt is `/factory:intake`. If there is none, create one with CronCreate: that prompt, recurring, at the interval in `intake` (for `1h`, pick a minute other than 0 or 30). If there is one at another interval, replace it. Tell the user once when it runs next, that it stops when this session closes, and that a run waits at any permission prompt, so auto mode suits it best. If those tools aren't available, say that automatic intake can't be scheduled here, and go on. When a run says that it is the schedule's last, create it again.
@@ -115,6 +117,8 @@ A line that starts with such a link is a ticket line, even if the user wrote it.
 At most `parallel` jobs are active (intake, planning, building, reviewing or approving). Extra ones are `queued`. Agents run in the background: when one finishes, move that job on, then start queued jobs that can go. Don't wait for one job before serving another.
 
 Spawn agents by their type and give only paths and numbers, never a summary of the conversation. Every agent gets `CONFIG`, `BASE` and `JOB`. Do not use the Agent tool's own worktree isolation.
+
+Each time you spawn an agent, look up its entry under `## Models`. If it is `opus`, `sonnet`, `haiku` or `fable`, pass it as the Agent tool's `model` parameter. If it is `default`, leave that parameter out, so that the agent's own file decides. This holds for every spawn, also when you run an agent once more or replace a builder that can't be resumed. A builder that you resume keeps the model it started with.
 
 ### 0. Intake
 
