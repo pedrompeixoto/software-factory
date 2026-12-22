@@ -16,6 +16,29 @@ questions for you
 
 > **Early version.** This loop was built for one project and has merged real work there. The packaged, general version is new and hasn't been through many projects yet. Start with a small job, and please open an issue if something breaks.
 
+## What's new
+
+**0.3.0** (22 December 2026)
+
+- The dashboard shows the project's name, so you can tell several factories apart.
+- Ticket links have an icon for GitHub, Linear, Jira or another tool.
+- Review marks have the reviewer's name beside them.
+
+**0.2.0** (22 December 2026)
+
+- Jobs can come from GitHub Issues, Linear, Jira and other tools.
+- A new intake step asks you when a job is unclear, before anything is built.
+- The dashboard has a new design and a logo.
+
+To update, run these and restart Claude Code:
+
+```sh
+claude plugin marketplace update software-factory
+claude plugin update factory@software-factory
+```
+
+Details and older versions are in the [releases](https://github.com/pedrompeixoto/software-factory/releases).
+
 ## Install
 
 You need Claude Code, `git`, `python3`, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and a project whose `origin` is on GitHub.
@@ -137,7 +160,11 @@ claude --plugin-dir ./software-factory
 claude plugin validate ./software-factory --strict
 ```
 
-To release, raise `version` in `.claude-plugin/plugin.json` and push. Without a new version, installed copies don't update.
+To release:
+
+1. Raise `version` in `.claude-plugin/plugin.json`, and add the version to "What's new" above. Keep the last two or three there.
+2. Push to `main`. Without a new version, installed copies don't update.
+3. Tag that commit, such as `v0.4.0`, and publish a GitHub release with the full notes.
 
 ## License
 
