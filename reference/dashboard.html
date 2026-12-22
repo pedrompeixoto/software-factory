@@ -41,7 +41,7 @@
   .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-top: 8px; }
   .stage { padding: 1px 8px; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); font-size: 12px; white-space: nowrap; }
   time { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .card time, .card .icon { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
+  .card time, .card .review { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
   .sub { color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
   .why { margin-top: 12px; overflow-wrap: anywhere; }
   .why b { display: block; color: var(--human); }
@@ -57,9 +57,9 @@
   .bar .current { height: 6px; background: var(--focus); }
   .needs-human .bar .current { background: var(--human); }
 
-  .round { display: flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--muted); font-size: 12px; }
-  .round > :first-child { margin-right: 2px; }
-  .icon { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 50%; font-size: 11px; line-height: 1; }
+  .round { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+  .review { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 50%; font-size: 11px; line-height: 1; }
   .icon.running { border: 1px dashed var(--strong); color: var(--text); animation: pulse 1.6s ease-in-out infinite; }
   .icon.pass { color: var(--done); border-color: transparent; background: #4ade802e; }
   .icon.changes { color: var(--danger); border-color: transparent; border-radius: 5px; background: #f8717124; }
@@ -297,7 +297,8 @@ function latestRound(job) {
   return el('div', { className: 'round' }, el('span', { textContent: `Round ${job.rounds.length}` }), ...REVIEWERS.map(([key, name]) => {
     const state = ['pass', 'changes', 'running'].includes(round[key]) ? round[key] : 'waiting'
     const text = `${name}: ${state}`
-    return image(el('span', { className: `icon ${state}`, textContent: MARKS[state], title: text }), text)
+    const mark = el('span', { className: `icon ${state}`, textContent: MARKS[state] })
+    return image(el('span', { className: 'review', title: text }, mark, name), text)
   }))
 }
 
