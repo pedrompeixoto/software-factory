@@ -11,6 +11,21 @@ Every factory agent reads this file. Keep it short and true.
 <!-- merge: `ask` opens a PR and waits for /factory:approve. `auto` lets the approver merge low-risk jobs with nobody looking.
 base: the branch jobs start from and merge into. parallel: 1 to 3 jobs at once. -->
 
+## Tickets
+
+- source: none
+- project:
+- label: software-factory
+- intake: 1h
+- update: no
+
+<!-- The tool that also fills .factory/backlog.md, where /factory:next takes its jobs. /factory:run can take its tickets by number, key or link.
+source: `none`, `github` (GitHub Issues, through `gh`), or the name of an MCP server connected to Claude Code, such as `linear` or `jira`.
+project: github: owner/repo, or empty for this repo. Otherwise the team, project or board, such as ENG.
+label: automatic intake takes only tickets with this label. A ticket that you send with /factory:run needs none.
+intake: how often to look for them while a factory session is open, such as `15m`, `1h` or `1d`, or `off`.
+update: `yes` lets the factory change tickets: in progress when a job starts, a link to the PR, done when it merges. -->
+
 ## Project
 
 <!-- Folders and what is in them, the stack, where specs or docs live and when they must be updated, rules that a change must not break. 5 to 10 lines. Is the repo public? -->

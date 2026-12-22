@@ -25,7 +25,7 @@
   #status { color: var(--muted); }
   #status.bad { color: var(--danger); }
 
-  #board { display: grid; grid-template-columns: repeat(7, minmax(190px, 1fr)); gap: 12px; padding: 0 24px 24px; overflow-x: auto; }
+  #board { display: grid; grid-template-columns: repeat(9, minmax(190px, 1fr)); gap: 12px; padding: 0 24px 24px; overflow-x: auto; }
   .col h2 { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
   .col.alert h2 { color: var(--accent); border-color: var(--accent); }
 
@@ -96,11 +96,11 @@
 
 <script>
 const STAGES = [
-  ['queued', 'Queued'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
+  ['queued', 'Queued'], ['intake', 'Intake'], ['ready', 'Ready'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
   ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'],
 ]
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
-const REASONS = { review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
+const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
 const MARKS = { pass: '✓ ', changes: '✕ ' }
 const $ = (id) => document.getElementById(id)
 
@@ -129,6 +129,12 @@ function card(job) {
   title.dataset.job = job.id
   node.append(title)
   if (job.branch) node.append(el('div', { className: 'branch mono', textContent: job.branch }))
+  if (job.ticket?.id) {
+    const link = /^https:\/\//.test(job.ticket.url ?? '')
+    node.append(link
+      ? el('a', { className: 'pr', href: job.ticket.url, target: '_blank', rel: 'noopener', textContent: job.ticket.id })
+      : el('div', { className: 'branch', textContent: job.ticket.id }))
+  }
   if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'branch', textContent: `Waits for ${job.waitsFor}` }))
   ;(job.rounds ?? []).forEach((round, i) => {
     const row = el('div', { className: 'round' }, el('span', { textContent: i + 1, title: `Round ${i + 1}` }))
@@ -170,7 +176,7 @@ async function poll() {
       else document.startViewTransition(renderBoard)
     }
     const waiting = jobs.filter((j) => j.stage === 'needs-human').length
-    const active = jobs.filter((j) => ['planning', 'building', 'reviewing', 'approving'].includes(j.stage)).length
+    const active = jobs.filter((j) => ['intake', 'planning', 'building', 'reviewing', 'approving'].includes(j.stage)).length
     $('status').className = ''
     $('status').textContent = `${active} active${waiting ? `, ${waiting} waiting for you` : ''}`
     document.title = waiting ? `(${waiting}) Software Factory` : 'Software Factory'
@@ -187,7 +193,7 @@ async function poll() {
 let open = null // { id, file, text, files }
 
 const pathsOf = (job) => [
-  ['Spec', 'spec.md'], ['Build', 'build.md'],
+  ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Build', 'build.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [`${i + 1} ${name}`, `round-${i + 1}/review-${key}.md`])),
   ['Decision', 'decision.md'], ['Feedback', 'feedback.md'],
 ]
@@ -211,7 +217,7 @@ async function loadFiles() {
   }))).filter(Boolean)
   if (open !== current) return
   if (!found.length) {
-    $('doc').replaceChildren(el('p', { textContent: 'No files yet. The planner writes the first one.' }))
+    $('doc').replaceChildren(el('p', { textContent: 'No files yet.' }))
     return
   }
   const shown = found.find((f) => f.path === current.file) ?? found[0]
@@ -263,8 +269,8 @@ function markdown(source) {
     if (code) { code.append(line + '\n'); continue }
     let m
     if (!line.trim()) { para = null; continue }
-    if ((m = line.match(/^(VERDICT: )?(PASS|CHANGES|APPROVE|ESCALATE)\s*$/))) {
-      out.push(el('p', { className: `verdict ${/PASS|APPROVE/.test(m[2]) ? 'good' : 'bad'}`, textContent: line }))
+    if ((m = line.match(/^(VERDICT: )?(PASS|CHANGES|APPROVE|ESCALATE|READY|NEEDS INPUT)\s*$/))) {
+      out.push(el('p', { className: `verdict ${/PASS|APPROVE|READY/.test(m[2]) ? 'good' : 'bad'}`, textContent: line }))
       para = null
     } else if ((m = line.match(/^(#{1,6}) (.*)/))) {
       out.push(el(`h${Math.min(m[1].length, 3)}`, {}, ...inline(m[2])))

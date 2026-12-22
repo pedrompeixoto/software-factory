@@ -10,7 +10,7 @@ cd "$root"
 
 mkdir -p .factory/jobs
 [ -e .factory/board.json ] || echo '{ "jobs": [] }' > .factory/board.json
-[ -e .factory/backlog.md ] || printf '# Backlog\n\nOne job per line, such as `- [ ] Snooze reminders`.\n' > .factory/backlog.md
+[ -e .factory/backlog.md ] || printf '# Backlog\n\nOne job per line, such as `- [ ] Snooze reminders`. The first unchecked line goes first.\n' > .factory/backlog.md
 [ -s .factory/id ] || python3 -c 'import uuid; print(uuid.uuid4())' > .factory/id
 cp "$plugin/reference/dashboard.html" .factory/dashboard.html
 
