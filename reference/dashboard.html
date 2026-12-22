@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Software Factory</title>
-<link rel="icon" href="data:,">
+<!-- The logo is also in the header below and in assets/logo.svg. Change all three together. -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'><linearGradient id='logo-fill' x2='1' y2='1'><stop stop-color='%230891b2'/><stop offset='1' stop-color='%238b5cf6'/></linearGradient><path fill='url(%23logo-fill)' fill-rule='evenodd' d='M2 30V2H8V12L19 4V12L30 4V30ZM10 15L16 21L10 27H15L21 21L15 15Z'/></svg>">
 <style>
   /* Dark only */
   :root {
@@ -20,8 +21,10 @@
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
   code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 
-  header { display: flex; align-items: baseline; gap: 12px; padding: 20px 24px 12px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 20px 24px 12px; }
   h1 { font-size: 16px; margin: 0; }
+  header h1 { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; }
+  header svg { flex: none; }
   #status { color: var(--muted); }
   #status.bad { color: var(--danger); }
 
@@ -81,7 +84,19 @@
 </style>
 </head>
 <body>
-<header><h1>Software Factory</h1><span id="status" role="status">Loading…</span></header>
+<header>
+  <h1>
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+      <linearGradient id="logo-fill" x2="1" y2="1">
+        <stop stop-color="#0891b2"/>
+        <stop offset="1" stop-color="#8b5cf6"/>
+      </linearGradient>
+      <path fill="url(#logo-fill)" fill-rule="evenodd" d="M2 30V2H8V12L19 4V12L30 4V30ZM10 15L16 21L10 27H15L21 21L15 15Z"/>
+    </svg>
+    Software Factory
+  </h1>
+  <span id="status" role="status">Loading…</span>
+</header>
 <main>
   <div id="board"></div>
   <p id="empty" hidden>No jobs yet. Start one with <code>/factory:run &lt;description&gt;</code>.</p>
