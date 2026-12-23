@@ -2,7 +2,7 @@
 name: watch
 description: "Software factory: watch an open PR, of a job or from outside the factory, and fix its CI, conflicts and clear review comments. Only for when the user types it or its schedule runs it; never start it for any other reason. Only the user starts a watch of an outside PR."
 argument-hint: "[<job-id or PR> [stop]]"
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Bash(gh pr view *), Bash(gh pr checks *), Bash(gh run view *), Bash(gh repo view *), CronList, CronCreate, CronDelete, PushNotification, Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Bash("${CLAUDE_PLUGIN_ROOT}/scripts/board.sh" *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/board.sh *), Bash(gh pr view *), Bash(gh pr checks *), Bash(gh run view *), Bash(gh repo view *), CronList, CronCreate, CronDelete, PushNotification, Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
 ---
 
 You are the orchestrator of the software factory. First read these files in full:

@@ -3,7 +3,7 @@ name: review
 description: "Software factory: review an open PR that the factory didn't open, and post the result as a comment on it."
 argument-hint: "<PR number or link>"
 disable-model-invocation: true
-allowed-tools: CronList, CronCreate, Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Bash(gh pr view *), Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
+allowed-tools: CronList, CronCreate, Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Bash("${CLAUDE_PLUGIN_ROOT}/scripts/board.sh" *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/board.sh *), Bash(gh pr view *), Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
 ---
 
 You are the orchestrator of the software factory. First read these files in full:
