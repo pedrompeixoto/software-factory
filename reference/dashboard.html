@@ -273,8 +273,17 @@ function tags(job) {
   const stage = el('span', { className: 'stage', textContent: stageName(job) })
   if (!job.watch || job.stage === 'merged') return stage
   const until = readDate(job.watch)
-  const time = until?.toLocaleString([], { ...(until.toDateString() !== new Date().toDateString() && { month: 'short', day: 'numeric' }), hour: '2-digit', minute: '2-digit' })
-  return el('div', { className: 'tags' }, stage, el('span', { className: 'stage watched', textContent: time ? `Watched until ${time}` : 'Watched' }))
+  const tag = el('span', { className: 'stage watched', textContent: until ? watchText(until) : 'Watched' })
+  if (until) tag.dataset.until = until.toISOString()
+  return el('div', { className: 'tags' }, stage, tag)
+}
+
+/** A watch ends at most 30 minutes after its time. If it is still on the board later, its session was closed. */
+function watchText(until) {
+  const now = new Date()
+  if (now - until > 30 * 60000) return 'Watch paused'
+  const day = until.toDateString() === now.toDateString() ? {} : { month: 'short', day: 'numeric' }
+  return `Watched until ${until.toLocaleString([], { ...day, hour: '2-digit', minute: '2-digit' })}`
 }
 
 function age(job) {
@@ -286,6 +295,10 @@ function age(job) {
 function updateAges() {
   for (const node of document.querySelectorAll('time')) {
     const text = ago(node.dateTime)
+    if (node.textContent !== text) node.textContent = text
+  }
+  for (const node of document.querySelectorAll('[data-until]')) {
+    const text = watchText(new Date(node.dataset.until))
     if (node.textContent !== text) node.textContent = text
   }
 }

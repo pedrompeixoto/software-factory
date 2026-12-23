@@ -88,7 +88,7 @@ claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 
 ## Watching a PR
 
-A PR that waits for you can fail its checks, get conflicts or collect comments. `/factory:watch <job-id>` looks after it until it is merged, closed or ready, and then shows a summary. The dashboard marks a watched PR and shows until when.
+A PR that waits for you can fail its checks, get conflicts or collect comments. `/factory:watch <job-id>` looks after it until it is merged, closed or ready, and then shows a summary. The dashboard marks a watched PR and shows until when, or that the watch is paused because its session closed.
 
 - **It fixes** failed checks, merge conflicts and review comments that ask for a clear change. It retries a flaky check once, runs your checks before each push, and replies to comments.
 - **It leaves to you** design questions, unclear comments, failures that are also on your base branch, and changes to CI, deployment, secrets or dependencies that weren't planned. After 2 failed attempts at the same fix, it stops and asks.
@@ -101,7 +101,7 @@ A PR that waits for you can fail its checks, get conflicts or collect comments. 
 Before you use it, know that:
 
 - **It pushes commits that the three reviewers haven't seen.** The summary lists them. Look at them before you merge.
-- **With `merge: auto`, it can merge those commits with nobody looking,** also in a watch that you start yourself. The approver must have approved the job before, and must approve the whole PR again with the new commits. The PR waits for you if the approver escalates it, its ticket is from an outsider, a person asked for changes or pushed to it during the watch, or it has comments from bots or people outside the repo.
+- **With `merge: auto`, it can merge those commits with nobody looking,** also in a watch that you start yourself. The approver must have approved the job before, and must approve the whole PR again with the new commits. The PR waits for you if the approver escalates it, its ticket is from an outsider, a person pushed to it after the approver's first decision, someone on the team asked for changes or asked to wait, or it has comments from bots or people outside the repo.
 - **It posts public replies from your GitHub account.** Each one says that it is automated.
 - **It acts only on comments from owners, members and collaborators** of the repo. It lists comments from others and from bots for you, without reading or answering them. Models can still be fooled by a comment or a log.
 - **Each push runs your CI,** with the secrets that it has.
