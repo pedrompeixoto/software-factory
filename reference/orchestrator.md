@@ -412,9 +412,9 @@ For `/factory:review <PR>`: the three reviewers review an open PR that the facto
    - A job that isn't `external` has it: say which job, and stop.
    - Its external job is `reviewing`: say so and stop. If it is `queued`, say so, and go on with step 3 only if a slot is free.
    - Its external job is `reviewed`: use that job again for a new round. Move it to the end of `jobs`, update its title and clear `note`.
-   - None: create the job as **Board** says.
+   - None: create the job as **Board** says, as `queued`.
 2. **Tell the user**, in one line and without waiting for an answer: the PR, its author, if it is from a fork, and that reviewing it may run its code on this computer.
-3. **Slot.** The job counts towards `parallel`. Without a free slot, set it to `queued`; when one is free, it starts here, never at intake. With a slot, delete the old `pr.md` and `comment.md`. Then, in one write, set `reviewing` and add a round with all three `running`. Create `JOB/round-<n>/`. From now on, the last round is the current one.
+3. **Slot.** The job counts towards `parallel`. Without a free slot, set it to `queued` and tell the user that it starts when one is free. It then starts here, never at intake: look at the PR's `state` again first, and if it isn't open or can't be read, run nothing and go to step 9 with a `note` that says so. With a slot, delete the old `pr.md` and `comment.md`. Then, in one write, set `reviewing` and add a round with all three `running`. Create `JOB/round-<n>/`. From now on, the last round is the current one.
 4. **Save** the PR in `JOB/pr.md`, so that the text is never retyped:
    ```sh
    gh api 'repos/ORIGIN/pulls/<number>' --jq '"# \(.title | gsub("\\s+"; " "))\n\n- PR: \(.html_url)\n- Author: \(.user.login // "ghost") (\(.author_association))\n- From a fork: \(if .head.repo == null then "yes, since deleted" elif .head.repo.full_name == .base.repo.full_name then "no" else "yes" end)\n- Base: \(.base.ref)\n- Commit: \(.head.sha)\n\n## Description\n\n\(if (.body // "") == "" then "None." else .body end)"' > "JOB/pr.md"
@@ -432,7 +432,7 @@ For `/factory:review <PR>`: the three reviewers review an open PR that the facto
    ```sh
    gh pr comment <number> --repo 'ORIGIN' --body-file "JOB/comment.md"
    ```
-   If it isn't open, don't post, and say so in `note`. If posting fails, look for the comment as **Resuming** says. If it isn't there, say in `note` that it wasn't posted and that the findings are in the job's files.
+   If it isn't open, or its state can't be read, don't post, and say so in `note`. If posting fails, look for the comment as **Resuming** says. If it isn't there, say in `note` that it wasn't posted and that the findings are in the job's files.
 9. **End.** Remove this job's worktree, and only that one, with `git worktree remove --force "ROOT/.claude/worktrees/<job-id>"`: nothing in it is the user's. If there is none, go on. If removing it fails, tell the user. Set `reviewed`, with the `note` if there is one, free the slot, and start queued jobs that can go. Show the user the three verdicts, the required findings, the comment's link and the `note`. Say that `/factory:review <number>` reviews new commits.
 
 If step 4 or 5 fails, or the name of `BASE` isn't allowed, post nothing and go to step 9 with the reason in `note`. If the current round has no verdict yet, take it off the board and delete its folder. Otherwise set its `running` chips to `null`.
@@ -441,7 +441,7 @@ If step 4 or 5 fails, or the name of `BASE` isn't allowed, post nothing and go t
 
 - Its first line is exactly this, with the values of this round: "Automated review by Software Factory, round <n>, of commit `<Commit>`. This is not an approval."
 - Then it has one part for each reviewer: its verdict, and its `Required` and `Optional` items. Copy them, and don't judge them again. Show `CHANGES` as "Changes suggested" and `PASS` as "Pass".
-- Leave out secrets, local paths and personal data. Paths are relative to the repo. Write each `@name` in backticks, so that nobody is notified.
+- Leave out secrets, local paths and personal data. Paths are relative to the repo. Write each `@name` in backticks, so that nobody is notified. Put any HTML that is quoted from the PR in backticks too, and start no line with `/`, which some bots read as a command.
 - Keep it under 60,000 characters. If it is longer, drop the `Optional` items first, then shorten the rest, and say in the comment that you did.
 - Its last line is `<!-- software-factory -->`.
 

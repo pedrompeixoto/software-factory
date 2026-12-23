@@ -117,7 +117,7 @@ Before you use it, know that:
 
 Before you use it, know that:
 
-- **It can run the author's code on your computer:** the setup, the tests and the app. That code runs as you and can read what you can. Look at the PR first, above all if it is from a stranger.
+- **It can run the author's code on your computer:** the setup, the tests and the app. That code runs as you: it can read and change your files, and use your sign-ins, such as `gh`. Look at the PR first, above all if it is from a stranger.
 - **The comment is public on a public repo, comes from your GitHub account and is posted without asking you again.** It says that it is automated and not an approval.
 - **Models can be fooled** by the PR's text or code. Agents are told to treat it as data, but don't take a "Pass" as proof that a PR is safe.
 - **Files listed under `## Setup` aren't copied,** because they may hold private values. If the app can't start without them, the PR is reviewed only by reading it.
