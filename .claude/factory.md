@@ -7,6 +7,17 @@ Every factory agent reads this file. Keep it short and true.
 - merge: auto
 - base: main
 - parallel: 3
+- watch: ask
+
+## Models
+
+- intake: default
+- planner: default
+- builder: default
+- review-ui-ux: default
+- review-security: default
+- review-code: default
+- approver: default
 
 ## Tickets
 
@@ -54,7 +65,7 @@ None.
 
 There are no automated tests and no CI. From the root:
 
-- Always: `claude plugin validate . --strict`. The missing icon warning is known and doesn't fail it.
+- Always: `claude plugin validate . --strict`.
 - If `scripts/start.sh` changed: `sh -n scripts/start.sh`, then run it twice from inside a new, empty git repo in a temporary folder. Check that the second run keeps the board, backlog and `id`, then stop the server it started with `kill $(cat .factory/server.pid)` there.
 
 Never run `scripts/start.sh` from this repo or one of its worktrees to test it: it acts on the main checkout, and would replace the live dashboard.
