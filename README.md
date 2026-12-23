@@ -2,7 +2,7 @@
 
 A [Claude Code](https://code.claude.com) plugin that takes tickets or descriptions and implements it.
 
-<img src="assets/flow.svg" alt="Each job goes through intake, plan, build, review (UI / UX, security and code), approve, PR and merge, and the PR waits for you by default. Intake may stop with questions for you, and review can send a job back to build with changes, for at most 2 fix rounds." width="720">
+<img src="assets/flow.svg" alt="Each job goes through intake, plan, build, review (UI / UX, security and code), approve, PR and merge, and the PR waits for you by default. Intake may stop with questions for you, and review can send a job back to build with changes, for at most 2 fix rounds. If a PR is watched, fixes are added to it while it waits." width="720">
 
 - **Each job is isolated.** It gets its own branch and git worktree. Up to three jobs run at once, and jobs that would edit the same files wait for each other.
 - **It asks before it guesses.** Intake reads each job against your code. If it is clear, it goes on. If it needs a decision from you, it asks for your input. 
@@ -41,6 +41,7 @@ This looks at your project and writes `.claude/factory.md`: how to set it up, wh
 | `/factory:answer <job-id> <answer>` | Answers the questions of a job that needs your input |
 | `/factory:approve <job-id>` | Merges a job that is waiting for your review |
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
+| `/factory:watch <job-id>` | Looks after a job's open PR until it is ready. Add `stop` to end it |
 | `/factory:board` | Shows the jobs and the dashboard link |
 | `/factory:init` | Writes or reviews `.claude/factory.md` |
 
@@ -81,9 +82,29 @@ claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 - **The schedule lives in your Claude Code session.** Any factory command except `board` and `init` starts it, and it stops when the session closes. Use auto mode for it: otherwise a run stops at the first permission prompt until you answer.
 - **A ticket that you send needs no label**: `/factory:run ENG-12`, or a line that you add to the backlog.
 - **Unclear tickets** wait for your answer. Use `/factory:answer`, or edit the ticket and run `/factory:answer <job-id>` alone. Questions are never posted on the ticket.
-- **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory doesn't mark a ticket in Linear, Jira or another tool done. The default is `no`: tickets are read and never changed.
+- **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory notices only while it [watches that PR](#watching-a-pr). Otherwise it doesn't mark a ticket in Linear, Jira or another tool done. The default is `no`: tickets are read and never changed.
 - Only the title and description are read, not comments or attachments.
 - **Tickets can come from strangers.** On a public repo anyone can write an issue, and can edit it after you label it. Agents are told to treat tickets as data and to leave merging an outsider's issue to you, even with `merge: auto`, but models can be fooled. Read an issue before you label it.
+
+## Watching a PR
+
+A PR that waits for you can fail its checks, get conflicts or collect comments. `/factory:watch <job-id>` looks after it until it is merged, closed or ready, and then shows a summary. The dashboard marks a watched PR and shows until when, or that the watch is paused because its session closed.
+
+- **It fixes** failed checks, merge conflicts and review comments that ask for a clear change. It retries a flaky check once, runs your checks before each push, and replies to comments.
+- **It leaves to you** design questions, unclear comments, failures that are also on your base branch, and changes to CI, deployment, secrets or dependencies that weren't planned. After 2 failed attempts at the same fix, it stops and asks.
+- **It merges only with `merge: auto`,** and only low-risk PRs. With `merge: ask`, the default, it never merges.
+- **It never approves or force-pushes,** and is told never to skip or weaken a test.
+- **It checks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. A fix that is under way may take up to half an hour longer. In a new session, the next factory command except `board` and `init` picks the watch up again. Use auto mode for it: otherwise a check stops at the first permission prompt until you answer.
+- **To end it early,** use `/factory:watch <job-id> stop`. `/factory:approve` and `/factory:rework` end it too. A fix that isn't pushed yet is taken out of the worktree and kept in a local branch, `factory-dropped/<job-id>-<n>`.
+- **`watch`** under `## Settings` in `.claude/factory.md` is `ask` by default: a watch starts only when you type the command. With `auto`, it starts by itself for every PR that waits for you.
+
+Before you use it, know that:
+
+- **It pushes commits that the three reviewers haven't seen.** The summary lists them. Look at them before you merge.
+- **With `merge: auto`, it can merge those commits with nobody looking,** also in a watch that you start yourself. The approver must have approved the job before, and must approve the whole PR again with the new commits. The PR waits for you if the approver escalates it, its ticket is from an outsider, a person pushed to it after the approver's first decision, someone on the team asked for changes or asked to wait, or it has comments from bots or people outside the repo.
+- **It posts public replies from your GitHub account.** Each one says that it is automated.
+- **It acts only on comments from owners, members and collaborators** of the repo. It lists comments from others and from bots for you, without reading or answering them. Models can still be fooled by a comment or a log.
+- **Each push runs your CI,** with the secrets that it has.
 
 ## Models
 

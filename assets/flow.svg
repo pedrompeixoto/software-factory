@@ -43,10 +43,11 @@
     <path d="M262 432H219"/>
   </g>
 
-  <!-- Side paths: questions, and back to Build -->
+  <!-- Side paths: questions, back to Build, and fixes to a watched PR -->
   <g fill="none" stroke="#0891b2" stroke-width="3" stroke-dasharray="7 6" marker-end="url(#flow-head-side)">
     <path d="M120 98V213"/>
     <path d="M552 214V99"/>
+    <path d="M304 398V376Q304 366 314 366H406Q416 366 416 376V397"/>
   </g>
 
   <g fill="#f0f6fc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="26" font-weight="600" text-anchor="middle">
@@ -67,6 +68,7 @@
     <text x="618" y="308">Code</text>
     <text x="534" y="148" text-anchor="end">Changes,</text>
     <text x="534" y="178" text-anchor="end">max 2 fix rounds</text>
+    <text x="290" y="380" text-anchor="end">Fixes, if watched</text>
     <text x="360" y="498">waits for you by default</text>
   </g>
 </svg>

@@ -40,6 +40,8 @@
   .title::after { content: ''; position: absolute; inset: 0; border-radius: 10px; cursor: pointer; }
   .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-top: 8px; }
   .stage { padding: 1px 8px; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .stage.watched { border-color: var(--focus); border-radius: 10px; color: var(--focus); white-space: normal; }
   time { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .card time, .card .review { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
   .sub { color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
@@ -259,16 +261,44 @@ function ago(date) {
   return `${days} ${days === 1 ? 'day' : 'days'} ago`
 }
 
-function age(job) {
+/** A date from the board, or null if it isn't one. */
+function readDate(text) {
   // Browsers also read a date into text such as "job 12", so check the format first
-  const date = new Date(/^\d{4}-\d\d-\d\d/.test(job.updated) ? job.updated : NaN)
-  if (isNaN(date)) return null
+  const date = new Date(/^\d{4}-\d\d-\d\d/.test(text) ? text : NaN)
+  return isNaN(date) ? null : date
+}
+
+/** The stage, and a tag if the job's PR is being watched. Older boards have no `watch`. */
+function tags(job) {
+  const stage = el('span', { className: 'stage', textContent: stageName(job) })
+  if (!job.watch || job.stage === 'merged') return stage
+  const until = readDate(job.watch)
+  const tag = el('span', { className: 'stage watched', textContent: until ? watchText(until) : 'Watched' })
+  if (until) tag.dataset.until = until.toISOString()
+  return el('div', { className: 'tags' }, stage, tag)
+}
+
+/** A watch ends at most 30 minutes after its time. If it is still on the board later, its session was closed. */
+function watchText(until) {
+  const now = new Date()
+  if (now - until > 30 * 60000) return 'Watch paused'
+  const day = until.toDateString() === now.toDateString() ? {} : { month: 'short', day: 'numeric' }
+  return `Watched until ${until.toLocaleString([], { ...day, hour: '2-digit', minute: '2-digit' })}`
+}
+
+function age(job) {
+  const date = readDate(job.updated)
+  if (!date) return null
   return el('time', { dateTime: date.toISOString(), title: date.toLocaleString(), textContent: ago(date) })
 }
 
 function updateAges() {
   for (const node of document.querySelectorAll('time')) {
     const text = ago(node.dateTime)
+    if (node.textContent !== text) node.textContent = text
+  }
+  for (const node of document.querySelectorAll('[data-until]')) {
+    const text = watchText(new Date(node.dataset.until))
     if (node.textContent !== text) node.textContent = text
   }
 }
@@ -314,7 +344,7 @@ function card(job) {
     node.append(age(job) ?? '')
     return node
   }
-  node.append(el('div', { className: 'meta' }, el('span', { className: 'stage', textContent: stageName(job) }), age(job)), progressBar(job))
+  node.append(el('div', { className: 'meta' }, tags(job), age(job)), progressBar(job))
   node.append(latestRound(job) ?? '')
   if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'sub', textContent: `Waits for ${job.waitsFor}` }))
   if (job.stage === 'needs-human') {
@@ -388,7 +418,7 @@ let open = null // { id, file, text, files, facts }
 const pathsOf = (job) => [
   ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Build', 'build.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
-  ['Decision', 'decision.md'], ['Feedback', 'feedback.md'],
+  ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'],
 ]
 
 /** Replaces the content of a part of the panel. Focus stays on the same item, or goes to Close if that is gone. */
@@ -400,10 +430,10 @@ function replaceInPanel(parent, ...nodes) {
 }
 
 function showFacts(job) {
-  const facts = JSON.stringify([job.stage, job.ticket, job.pr, job.branch])
+  const facts = JSON.stringify([job.stage, job.watch, job.ticket, job.pr, job.branch])
   if (facts === open.facts) return
   open.facts = facts
-  replaceInPanel($('facts'), el('span', { className: 'stage', textContent: stageName(job) }), links(job) ?? '',
+  replaceInPanel($('facts'), tags(job), links(job) ?? '',
     job.branch ? el('span', { className: 'mono', textContent: job.branch }) : '')
 }
 
