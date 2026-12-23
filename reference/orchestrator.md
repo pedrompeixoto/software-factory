@@ -187,7 +187,7 @@ If the user answers in the conversation instead of with `/factory:answer`, do th
 
 ## Merge
 
-If the PR is being watched, end the watch first (see **Ending** under **Watch**), with the outcome "stopped". If that couldn't put the worktree back, stop here and tell the user.
+If the PR is being watched, end the watch first (see **Ending** under **Watch**), with the outcome "stopped". If `watch.md` has a `Not dropped` line, see **Dropping a fix** before you go on.
 
 One job at a time. In the job's worktree:
 
@@ -227,7 +227,7 @@ Nobody may be there to answer. "Ask" in this section means: end the watch, and p
 Only for a job in `needs-human` with `pr`, whose worktree exists and whose PR is open, in `ORIGIN`, with the head `factory/<job-id>`. Check that with `gh pr view <number> --repo 'ORIGIN' --json state,headRefName,isCrossRepository,url`. If it is already being watched, keep its times and only do a check now.
 
 1. In the worktree, `git fetch origin factory/<job-id>` and `git merge --ff-only origin/factory/<job-id>`. If it has uncommitted or unpushed work, or has diverged, don't start: say why, and leave that work alone.
-2. Write `JOB/watch.md`, or update it if there is one. Then set the job's `note` to "Being watched until 12:00 UTC.", with the real time, followed by the original note. The dashboard shows it, so keep it true during the watch.
+2. Write `JOB/watch.md`, or update it if there is one. Then set the job's `note` to the **watching note**: "Being watched until 12:00 UTC.", with the real time, and after it the original `Note`, unless that is "Ready to merge." The dashboard shows it, so it must never say that a PR is ready when it isn't.
 3. Make sure that there is one schedule. Look with CronList for the prompt `/factory:watch`, and if there is none, create it with CronCreate: that prompt, recurring, every 5 minutes. It serves all watched PRs. Tell the user that it stops when this session closes, and that a check waits at any permission prompt. If the cron tools are missing, do one check, and say that the user must run `/factory:watch` for each next one.
 4. Do the first check now.
 
@@ -260,7 +260,7 @@ This is the memory of the watch. Only you write it, at every change. Times are i
 ## Summary
 ```
 
-- `Status` is `watching` or `ended`. `Until` is 2 hours after `Started`. `Note` is the job's `note` from before the watch, such as the approver's reason, without the outcome of an earlier watch.
+- `Status` is `watching` or `ended`. `Until` is 2 hours after `Started`. `Note` is the job's `note` from before the watch, such as the approver's reason. If an earlier watch set that `note` when it ended, keep the `Note` that is already here.
 - **Problems:** the key is `conflict`, `ci:<check name>` (with the workflow in front if two checks share a name) or `comment:<kind>:<id>`, where the kind is `inline`, `review` or `conversation`. The state is `open`, `fixing`, `fixed`, `on base` or `human`. Also note the number of failed attempts, if the retry was used, and the commit that fixed it.
 - **Comments:** each handled comment with its time, and its reply: an id, `pending` or `none`. A comment whose time has changed is new again. If the edit asks for nothing new, note the new time and don't reply.
 - **Commits:** each commit that the watch pushed.
@@ -272,14 +272,14 @@ A new watch on the same PR keeps the comments, the commits and the comments that
 
 `/factory:watch` without a job does this for each job whose `watch.md` says `Status: watching`. If a `gh` or `git fetch` command fails for another reason than those below, say so in the status line and leave that job to the next check. Never take a failed command for "no checks" or "no comments".
 
-1. **The PR.** `gh pr view <number> --repo 'ORIGIN' --json state,headRefOid,mergeable,isDraft`. If it is `MERGED`, end the watch, then do steps 6 and 7 of **Merge**. Do step 6 only if the worktree is clean and has nothing that the PR didn't: `git fetch origin pull/<number>/head`, then `git merge-base --is-ancestor HEAD <headRefOid>`. Otherwise leave the worktree and both branches, and tell the user what is in them. If it is `CLOSED`, end the watch, keep the job in `needs-human`, and say so in `note`.
-2. **The builder.** If it is still running, give the status line and leave this job, but stop it and end the watch if `Until` passed more than 30 minutes ago. If a problem is `fixing` and no builder of this session is running, an earlier session was cut off: drop the work (see **Dropping a fix**), free the slot, set `note` back to "Being watched", and set those problems to `open`. This isn't a failed attempt.
+1. **The PR.** `gh pr view <number> --repo 'ORIGIN' --json state,headRefOid,mergeable,isDraft`. If it is `MERGED`, end the watch, then do steps 6 and 7 of **Merge**. Do step 6 only if the worktree is clean and has nothing that the PR didn't: `git fetch origin pull/<number>/head`, then `git merge-base --is-ancestor HEAD <headRefOid>`. Otherwise leave the worktree and both branches, and tell the user what is in them. Delete the remote branch only if `git ls-remote origin refs/heads/factory/<job-id>` still shows `<headRefOid>`: someone may have pushed to it after the merge. If it is `CLOSED`, end the watch, keep the job in `needs-human`, and say so in `note`.
+2. **The builder.** If it is still running, give the status line and leave this job, but stop it and end the watch if `Until` passed more than 30 minutes ago. If a problem is `fixing` and no builder of this session is running, an earlier session was cut off: drop the work (see **Dropping a fix**), free the slot, set `note` back to the watching note, and set those problems to `open`. This isn't a failed attempt.
 3. **The time.** If `Until` has passed, end the watch.
 4. **The branch.** Fetch it, and fast-forward the worktree if a person pushed. If it has diverged, or holds uncommitted or unpushed work, that work isn't the factory's: leave it, end the watch and ask.
-5. **Conflicts.** `mergeable: CONFLICTING` is the problem `conflict`, `open`. `UNKNOWN` waits for the next check. Being behind `BASE` without conflicts is not a problem.
+5. **Conflicts.** `mergeable: CONFLICTING` is the problem `conflict`, `open`, unless it is `human` already: then leave it. `UNKNOWN` waits for the next check. Being behind `BASE` without conflicts is not a problem.
 6. **CI.** See below.
 7. **Comments.** See below.
-8. **Fix.** A conflict, or a check, that no longer fails is `fixed`, with its failed attempts back at 0. If any problem is `open`, fix all of these in one go. Leave out a check that is running again. This needs a slot: if none is free, wait for the next check, and don't start a `queued` job before this one. Fetch `BASE`, take the slot, set the problems to `fixing`, set `note` to "A watch is fixing this PR. Wait before you merge." followed by the original note, and resume the builder or spawn one as in step 3 of the loop, without changing `stage`. Give it the path of `watch.md`, and `PORT`.
+8. **Fix.** A check is shown to be `fixed` only by `pass` or `skipping` on the current head, and a conflict only by `mergeable: MERGEABLE`. Then set its failed attempts back to 0. A check that is pending or missing, or `UNKNOWN`, changes neither the state nor the count. If any problem is `open`, fix all of these in one go, but leave out a check that is pending or missing. This needs a slot: if none is free, wait for the next check, and don't start a `queued` job before this one. Fetch `BASE`, take the slot, set the problems to `fixing`, set `note` to "A watch is fixing this PR. Wait before you merge.", and after it the original `Note`, unless that is "Ready to merge.", and resume the builder or spawn one as in step 3 of the loop, without changing `stage`. Give it the path of `watch.md`, and `PORT`.
 9. **The end.** If no check is pending, `mergeable` isn't `UNKNOWN` and no problem is `open` or `fixing`, end the watch.
 
 Finish with one short line for each job, such as `snooze-reminders: CI running, 1 comment fixed, 80 min left`.
@@ -293,7 +293,7 @@ Finish with one short line for each job, such as `snooze-reminders: CI running, 
    gh run view <that run's id> --repo 'ORIGIN' --json jobs --jq '.jobs[] | {name, conclusion}'
    ```
    For another service, look for its name in `gh api --paginate 'repos/ORIGIN/commits/BASE/check-runs' --jq '.check_runs[] | {name, conclusion}'`. If there is no such run, or `gh` says that the workflow isn't found on the default branch, it doesn't fail on `BASE`.
-2. Its log can't be read. Save it with `gh run view --repo 'ORIGIN' --job <job id> --log-failed > "JOB/watch/job-<job id>.log"`, then read it. If its run is still going, wait for the next check. If the run has finished and there is no log, or the check is from another service, it is `human`.
+2. Its log can't be read. To find out, save it with `gh run view --repo 'ORIGIN' --job <job id> --log-failed > "JOB/watch/job-<job id>.log"`, then read it. If its run is still going, wait for the next check. If the run has finished and there is no log, or the check is from another service, it is `human`.
 3. It looks flaky (a timeout, the network, the runner, or a test that the diff can't affect) and its retry isn't used: `gh run rerun <run id> --repo 'ORIGIN' --failed`, once its run has finished. Note that the retry is used, once for each check in a watch. This is not a failed attempt. If it fails again, it is real.
 4. Otherwise it is `open`, to be fixed.
 
@@ -331,11 +331,11 @@ Post an `inline` one with `gh api 'repos/ORIGIN/pulls/<number>/comments/<id>/rep
 
 If the watch has ended in the meantime, only make sure that its work is dropped. Otherwise:
 
-1. **Results.** Read `## Watch fix <n>` in `build.md`. A problem that it says isn't caused by the PR, or that needs a decision, becomes `human`. If none is left that is `fixing`, drop the work and go to step 5.
-2. **The new commits.** Read them with `git log --first-parent --remerge-diff -p origin/factory/<job-id>..HEAD`, which shows for a merge only what was resolved by hand. A merge may bring in only `BASE`: if its second parent isn't an ancestor of `origin/BASE`, it is a failed attempt. If a commit breaks a limit about files, drop the work and set that problem to `human` and the others back to `open`. If a test was skipped, deleted or weakened, it is a failed attempt.
-3. **The checks.** Rerun the setup and every check in `CONFIG` that applies, as in step 2 of **Merge**. A failure that is also on `BASE` is reported and doesn't block the push.
+1. **Results.** Read `## Watch fix <n>` in `build.md`. A problem that it says isn't caused by the PR, or that needs a decision, becomes `human`. If that is all of them, drop the work first and go to step 5.
+2. **The new commits.** Read them with `git log --first-parent --remerge-diff -p origin/factory/<job-id>..HEAD`, which shows for a merge only what was resolved by hand. A merge may bring in only `BASE`: if its second parent isn't an ancestor of `origin/BASE`, it is a failed attempt. If a commit breaks a limit about files, drop the work and set that problem to `human` and the others back to `open`. If a test was skipped, deleted or weakened, or if work was left uncommitted, it is a failed attempt.
+3. **The checks.** Rerun the setup and every check in `CONFIG` that applies, as in step 2 of **Merge**. A failure that is also on `BASE` is reported and doesn't block the push. The worktree was clean before, so what `git status --porcelain` shows now was left by the setup and checks: restore or delete just those files.
 4. **Push,** if there are new commits and all of that is fine. Fetch again, then `git push origin factory/<job-id>`, never with force. If it is rejected, end the watch and ask. Then, in one write, set the problems to `fixed` with their commit, add the commits, and note the fixed comments as handled with the reply `pending`.
-5. In every case, also after a failed attempt, free the slot and set `note` back to "Being watched", unless the watch ended. Reply to the comments that were fixed or became `human`. Start queued jobs that can go.
+5. In every case, also after a failed attempt, free the slot and set `note` back to the watching note, unless the watch ended. Reply to the comments that were fixed or became `human`. Start queued jobs that can go.
 
 **Failed attempts** are counted for each problem. One is a fix that fails step 2 or 3, a builder that fails or changes nothing for a problem that it doesn't explain, or a fix that was pushed while the same check or conflict still fails at the next finished run. A conflict with commits that came to `BASE` after the fix is a new problem. After the 1st, drop the work, save the output of the failed check in `JOB/watch/`, and set the problem to `open`. If several were fixed in one go and the work is dropped, it counts for each of them. After the 2nd, end the watch and ask.
 
@@ -343,16 +343,18 @@ A question about one problem doesn't stop work on the others, except after 2 fai
 
 ### Dropping a fix
 
-A fix that isn't pushed must not stay in the worktree, or `/factory:approve` would merge it unseen. But a person may have worked there too, for example after a session was cut off, and you can't tell whose work it is. So always keep a copy first. In the worktree, with the builder stopped:
+A fix that isn't pushed must not stay in the worktree, or `/factory:approve` would merge it unseen. But a person may have worked there too, for example after a session was cut off, and you can't tell whose work it is. So always keep a copy first. Drop first, and only then change the state of its problems: if the session is cut off in between, the next check still sees that the work is a fix. In the worktree, with the builder stopped:
 
 1. If a merge is open or `git status --porcelain` shows anything: `git add -A`, then `git commit --no-verify --no-gpg-sign --allow-empty -m "Dropped watch fix"`. This also keeps new files and a half-done merge.
 2. If `HEAD` isn't `origin/factory/<job-id>`: `git branch factory-dropped/<job-id>-<n> HEAD`, with the first `<n>` that is free. Never push or delete that branch. Name it in `watch.md`.
-3. Only if both worked: `git reset --hard origin/factory/<job-id>`. If anything failed, don't reset: end the watch, leave the worktree as it is, and ask.
+3. Only if both worked: `git reset --hard origin/factory/<job-id>`. If anything failed, don't reset: add `- Not dropped: <head commit>` under `Note` in `watch.md`, end the watch, leave the worktree as it is, and ask.
+
+**Merge** and **Rework** stop while `watch.md` has a `Not dropped` line and the worktree has uncommitted work or a `HEAD` that isn't `origin/factory/<job-id>`. Tell the user to look at that work, and to push it or move it away. Once neither is true, remove the line and go on.
 
 ### Ending
 
 1. If a builder is running, stop it with TaskStop. If a problem is `fixing`, drop the work (see **Dropping a fix**), unless that was just tried and failed.
-2. Set the `fixing` problems back to `open`, set `Status: ended`, and free the slot. Set `note` to the original `Note` plus the outcome in one short sentence.
+2. Set the `fixing` problems back to `open`, set `Status: ended`, and free the slot. Set `note` to the original `Note` plus the outcome in one short sentence. If the original is "Ready to merge." and the outcome isn't "ready", give only the outcome.
 3. If no other watch is left, delete the schedule with CronDelete.
 4. Write `## Summary` and show it to the user:
    - The outcome: merged, closed, ready, needs you, time limit or stopped.
@@ -367,7 +369,7 @@ A fix that isn't pushed must not stay in the worktree, or `/factory:approve` wou
 
 ## Rework
 
-For a job that waits with `input`, go to **Answer** instead. If the PR is being watched, end the watch first, with the outcome "stopped". If that couldn't put the worktree back, stop here and tell the user. Keep `watch.md` where it is, so that handled comments stay handled.
+For a job that waits with `input`, go to **Answer** instead. If the PR is being watched, end the watch first, with the outcome "stopped". If `watch.md` has a `Not dropped` line, see **Dropping a fix** before you go on. Keep `watch.md` where it is, so that handled comments stay handled.
 
 1. Append the feedback, word for word, to `.factory/jobs/<job-id>/feedback.md` under a dated heading.
 2. Move the old `round-*` folders and `decision.md` into `attempt-<k>/` in the job folder, so stale verdicts can't count. Set `rounds` to `[]` and clear `reason` and `note`. Keep `pr`: the same PR is updated later.
