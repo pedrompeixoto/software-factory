@@ -108,4 +108,4 @@ For a job that waits with `input`, go to **Answer** instead. If the PR is being 
 
 1. Append the feedback, word for word, to `.factory/jobs/<job-id>/feedback.md` under a dated heading.
 2. Move the old `round-*` folders and `decision.md` into `attempt-<k>/` in the job folder, so stale verdicts can't count. The job keeps its `pr`: the same PR is updated later.
-3. When a slot is free and its files overlap no active job, `start <job-id> building rounds=[]`, resume the builder pointing at `feedback.md` (or spawn a new one), and go on from step 4 with round 1. If the job stopped before it had a worktree, a spec or a `READY` from intake, start at that step instead, with `rounds=[]` in its `start`. If it must wait, `stop <job-id> queued rounds=[]`.
+3. When a slot is free and its files overlap no active job, `start <job-id> building 'rounds=[]'`, resume the builder pointing at `feedback.md` (or spawn a new one), and go on from step 4 with round 1. If the job stopped before it had a worktree, a spec or a `READY` from intake, start at that step instead, with `'rounds=[]'` in its `start`. If it must wait, `stop <job-id> queued 'rounds=[]'`.
