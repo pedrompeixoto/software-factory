@@ -36,11 +36,12 @@ A Claude Code plugin named `factory`, and the marketplace that lists it. This re
 - `reference/config-template.md`: what `/factory:init` turns into a project's `.claude/factory.md`.
 - `reference/dashboard.html`: the dashboard, one file of plain HTML, CSS and JavaScript.
 - `scripts/start.sh`: prepares `.factory/` in a project and starts its dashboard.
+- `scripts/board.sh`: changes a job on the board. Nothing calls it yet.
 - `.claude-plugin/`: the plugin and marketplace manifests.
 
 Rules that a change must not break:
 
-- No build step and no packages. Users need only Claude Code, `git`, `python3` and `gh`.
+- No build step and no packages. Users need only Claude Code, `git`, `python3`, `jq` and `gh`.
 - Stages, verdict words, job file names, settings and `board.json` fields are shared by the orchestrator, agents, skills, dashboard and README. Change one, and search for it everywhere.
 - Projects already have a `.claude/factory.md`. A missing setting or section needs a safe default in the orchestrator.
 - `start.sh` must stay safe to run again: it never overwrites a board, backlog or job.
@@ -67,8 +68,9 @@ There are no automated tests and no CI. From the root:
 
 - Always: `claude plugin validate . --strict`.
 - If `scripts/start.sh` changed: `sh -n scripts/start.sh`, then run it twice from inside a new, empty git repo in a temporary folder. Check that the second run keeps the board, backlog and `id`, then stop the server it started with `kill $(cat .factory/server.pid)` there.
+- If `scripts/board.sh` changed: `sh -n scripts/board.sh`, then try its commands from inside a new git repo in a temporary folder, with a `.factory/board.json` of `{ "jobs": [] }`.
 
-Never run `scripts/start.sh` from this repo or one of its worktrees to test it: it acts on the main checkout, and would replace the live dashboard.
+Never run `scripts/start.sh` or `scripts/board.sh` from this repo or one of its worktrees to test it: they act on the main checkout, and would replace the live dashboard or change the live board.
 
 ## Run the app
 
