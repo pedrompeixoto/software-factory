@@ -4,7 +4,7 @@ Status: proposal. Nothing here is built yet.
 
 ## Summary
 
-Move the factory's rules out of prompts and into a small Rust program, `factory`. The program owns state, git, GitHub and the merge rules. The skills ask it what to do next, start the agents, and talk to the user. The agents keep the work that needs judgment.
+Move the factory's rules out of prompts and into a small Rust program, `factory`. The program owns state, git, GitHub, the merge rules and the dashboard. The skills ask it what to do next, start the agents, and talk to the user. The agents keep the work that needs judgment.
 
 Hardening and speed are both priorities. Moving the bookkeeping from prompts to code serves both: code follows a rule every time, and it takes no model time or tokens.
 
@@ -38,7 +38,7 @@ Today the orchestrator is a model that follows about 12,000 words of instruction
 | Worktrees, branches, pushes, PRs | Start and resume agents | Decide if a comment is clear |
 | Merge rules | Pass on questions and results | Fix code and conflicts |
 | Reading CI, tickets and comments | Schedule intake and watches | |
-| The dashboard's server | Tickets from MCP servers | |
+| The dashboard: its page and its server | Tickets from MCP servers | |
 
 The core can't start an agent: only the Claude Code session can. It also can't reach MCP servers, so the skill reads Linear or Jira tickets and hands them over as a file.
 
@@ -81,7 +81,7 @@ Actions are `spawn`, `resume`, `ask`, `tell`, `run-checks`, `wait` and `idle`. `
 | `factory next`, `factory done` | Drive the loop |
 | `factory merge <job>` | Checks every merge rule, then merges |
 | `factory watch <job or PR>` | One check of a watched PR: CI, conflicts, new comments |
-| `factory serve` | The dashboard, on 127.0.0.1 only |
+| `factory serve` | Serves the dashboard, which is built into the binary, on 127.0.0.1 only |
 | `factory guard` | The hook below |
 
 ## The merge rules
@@ -128,6 +128,15 @@ Hooks that fail to start let the call go ahead by default. Setting `onFailure` t
 - Before a push, a PR or a merge, the core writes down what it is about to do. If it is cut off, the next run looks at GitHub to see if it happened, and never does it twice.
 - `next` works out what to do from the files alone, so a new session goes on where the last one stopped.
 
+## The dashboard
+
+The dashboard is part of the core. It stays a local web page, opened in the browser.
+
+- Its page moves from `reference/dashboard.html` to `core/dashboard.html`, and is built into the binary. It stays one file of plain HTML, CSS and JavaScript, so it needs no build step of its own.
+- `factory serve` serves the page and the files in `.factory/` that it reads. It listens on 127.0.0.1 only and changes nothing.
+- Projects no longer get a copy of the page in `.factory/`.
+- A server that is already running keeps the page that it was built with. So after an update, the factory replaces a server of its own project that is from another version, also the old `python3` one.
+
 ## Outside text
 
 - `git` and `gh` are started with a list of arguments, never through a shell.
@@ -147,6 +156,7 @@ A `core/` folder with one crate:
 | `rules` | The stages and the merge rules, as functions without side effects |
 | `board`, `config` | Reading and writing the project's files |
 | `git`, `github` | Starting `git` and `gh`, with time limits |
+| `serve` | The dashboard's page and its local server |
 | `cli` | Commands and output |
 
 `rules` takes the current state and a result, and returns the new state and the actions. It is where the tests go. Dependencies stay few: `serde`, `serde_json` and a glob matcher.
@@ -156,6 +166,7 @@ A `core/` folder with one crate:
 - A table of every stage and result, with what must follow.
 - One test for each merge rule that breaks only that rule and expects a refusal.
 - `factory board` against `board.sh`: the same calls must give the same board.
+- `factory serve` gives the page and the board, and can't be reached from another computer.
 - Whole runs in temporary repos with a fake `gh`, also cut off at each step.
 
 ## Getting it to users
@@ -185,7 +196,7 @@ Each step is a release of its own, and the factory works after each one.
 | 2. Loop | `add`, `next`, `done`, `answer`, `rework` | Most of `loop.md` and `tickets.md` | A job runs from description to PR, also when cut off at any step |
 | 3. Merge | `merge`, protected paths, `guard` | The merge steps in `loop.md` | Every merge rule has a test that expects a refusal |
 | 4. Watch | `watch`, outside PRs | Most of `watch-pr.md` and `review-pr.md` | A PR with failed CI, a conflict and a comment gets ready |
-| 5. Dashboard | `serve` | `python3` | The dashboard works as it does now |
+| 5. Dashboard | `serve`, with the page in the binary | `python3`, `reference/dashboard.html` and its copy in `.factory/` | The dashboard works as it does now, served by the binary alone |
 
 Step 1 comes first because it proves the hardest part to change later: building and delivering a binary. Steps 2 and 4 are where most of the speed comes from, since they remove most of the instructions that a model follows today. Step 3 is where most of the safety comes from. If steps 1 and 2 go well, step 3 could be moved forward.
 
