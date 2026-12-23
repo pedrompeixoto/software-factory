@@ -28,11 +28,11 @@ A line that starts with such a link is a ticket line, even if the user wrote it.
 **Automatic intake.** Runs on a schedule, and with `/factory:intake`:
 
 1. Fill the backlog.
-2. For each unchecked ticket line that has no job, read the ticket. If it is still open and has the label, create its job with `auto: true`, the line in `backlog` and its `ticket`, as `queued`. Leave plain lines and tickets without the label alone.
+2. For each unchecked ticket line that has no job, read the ticket. If it is still open and has the label, create its job with `add <job-id> auto=true +text`, with its `title`, the line as `backlog` and its `ticket`. Leave plain lines and tickets without the label alone.
 3. Take every `auto` job in `queued`, also those left from an earlier run, through step 0 of **The loop** in `PLUGIN/reference/loop.md` as slots come free. Jobs that the user started go first.
 4. Tell the user in a few lines what came in: what is ready, and the questions of what isn't.
 
-`/factory:next`, or `/factory:run` with that ticket, starts a `ready` job: set `auto` to `false` and go to step 1 of **The loop** in `PLUGIN/reference/loop.md`. If it is still in `queued` or `intake`, set `auto` to `false`, and it goes on by itself once it is ready.
+`/factory:next`, or `/factory:run` with that ticket, starts a `ready` job: go to step 1 of **The loop** in `PLUGIN/reference/loop.md`, which sets `auto` to `false`. If it is still in `queued` or `intake`, `set <job-id> auto=false`, and it goes on by itself once it is ready.
 
 `ticket.md` is `# <title>`, the lines `- Ticket: <id>`, `- Link: <url>` and `- Outside author: yes` or `no`, then `## Description` with the text word for word.
 
