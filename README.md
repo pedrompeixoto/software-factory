@@ -116,7 +116,7 @@ Before you use it, know that:
 - **It starts only when you type the command,** also with `watch: auto`.
 - **A fix never touches** CI, deployment, secrets or dependencies. Files listed under `## Setup` aren't copied, so a check that needs them may not run.
 
-What is above applies here too, except about merging. Also know that:
+The rest above applies here too, except for merging, `/factory:approve` and `/factory:rework`. To end it early, use `/factory:watch <PR> stop`. Also know that:
 
 - **A fix can run the author's code on your computer:** the setup and the checks. That code runs as you: it can read and change your files, and use your sign-ins, such as `gh`. Look at the PR first, above all if it is from a stranger.
 - **A push from your account can start CI that GitHub would hold back for an outsider.** If the PR's branch is in your repo, that CI has your secrets. The watch never approves workflows that GitHub holds back.
