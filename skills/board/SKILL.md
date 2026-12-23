@@ -13,7 +13,7 @@ Command: **board**. Do steps 1 to 3 of "Before any command", without picking up 
 - how many unchecked lines `.factory/backlog.md` has, and which tool also fills it: `source`, `project` and `label` under `## Tickets`
 - when automatic intake runs next, from CronList, or that it isn't scheduled in this session
 - each job with its stage and ticket, and for `needs-human` its note and PR
-- which PRs are being watched and until when, from each `watch.md` with `Status: watching`, and if CronList shows no `/factory:watch`, that the watch is paused until you use a factory command other than `board` and `init`
+- which PRs are being watched and until when (in UTC), from each `watch.md` with `Status: watching`, and if CronList shows no `/factory:watch`, that the watch is paused until you use a factory command other than `board` and `init`
 - the dashboard link
 
 Start no jobs and resume none. If `.claude/factory.md` is missing, say that `/factory:init` comes first, and stop.
