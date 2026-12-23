@@ -13,4 +13,4 @@ Command: **watch**. Arguments: `$ARGUMENTS`. Go to **Watch**:
 - `<job-id> stop`: do **Ending**, with the outcome "stopped". If the job isn't being watched, say so and stop.
 - Nothing: do **Each check** once for every watched PR. If none is watched, delete the `/factory:watch` schedule if there is one, say so in one short line, and stop.
 
-Without arguments, this usually runs on a schedule with nobody watching. Never merge or approve, and don't wait for an answer.
+Without arguments, this usually runs on a schedule with nobody watching. Merge only as **Merging a ready PR** says, and don't wait for an answer.
