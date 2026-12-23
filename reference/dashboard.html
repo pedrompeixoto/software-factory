@@ -29,7 +29,7 @@
   #status { color: var(--muted); }
   #status.bad { color: var(--danger); }
 
-  #board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; padding: 0 28px 28px; }
+  #board { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; padding: 0 28px 28px; }
   .col h2 { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 12px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
   .col.alert h2 { color: var(--human); border-color: var(--human); }
 
@@ -68,6 +68,7 @@
 
   .card.merged { display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 9px 8px; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
   .card.merged:hover { background: var(--raised); }
+  .card.merged + .card:not(.merged) { margin-top: 12px; }
   .merged .title { flex: 1; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   summary { color: var(--muted); padding: 9px 8px; cursor: pointer; }
   summary:hover { color: var(--text); }
@@ -107,6 +108,10 @@
   .verdict.good { color: var(--done); }
   .verdict.bad { color: var(--danger); }
 
+  @media (min-width: 1101px) and (max-width: 1350px) { /* six columns still fit, with less space around them */
+    #board { gap: 12px; }
+    .card:not(.merged) { padding: 12px; }
+  }
   @media (max-width: 1100px) {
     #board { grid-template-columns: minmax(0, 1fr); padding: 0 16px 16px; }
     .col.none { display: none; }
@@ -151,15 +156,15 @@
 <script>
 const STAGES = [
   ['queued', 'Queued'], ['intake', 'Intake'], ['ready', 'Ready'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
-  ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'],
+  ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'], ['reviewed', 'Reviewed'],
 ]
 const ACTIVE = ['intake', 'planning', 'building', 'reviewing', 'approving'] // one for each of STEPS
 const GROUPS = [
   ['Needs you', ['needs-human']], ['Intake', ['intake']], ['Up next', ['queued', 'ready']],
-  ['In progress', ['planning', 'building', 'reviewing', 'approving']], ['Merged', ['merged']],
+  ['In progress', ['planning', 'building']], ['In review', ['reviewing', 'approving']], ['Done', ['merged', 'reviewed']],
 ]
 const STEPS = ['Intake', 'Plan', 'Build', 'Review', 'Approve']
-const RECENT = 5 // merged jobs to show before "older"
+const RECENT = 5 // done jobs to show before "older"
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
 const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
 const MARKS = { pass: '✓', changes: '✕', running: '●', waiting: '–' }
@@ -329,7 +334,7 @@ function latestRound(job) {
   if (!round) return null
   return el('div', { className: 'round' }, el('span', { textContent: `Round ${job.rounds.length}` }), ...REVIEWERS.map(([key, name]) => {
     const state = ['pass', 'changes', 'running'].includes(round[key]) ? round[key] : 'waiting'
-    const text = `${name}: ${state}`
+    const text = `${name}: ${state === 'waiting' && job.stage === 'reviewed' ? 'no verdict' : state}`
     const mark = el('span', { className: `icon ${state}`, textContent: MARKS[state] })
     return image(el('span', { className: 'review', title: text }, mark, name), text)
   }))
@@ -347,17 +352,19 @@ function card(job) {
     node.append(age(job) ?? '')
     return node
   }
-  node.append(el('div', { className: 'meta' }, tags(job), age(job)), progressBar(job))
+  node.append(el('div', { className: 'meta' }, tags(job), age(job)))
+  if (!job.external) node.append(progressBar(job)) // the steps don't apply to a PR that is only reviewed
   node.append(latestRound(job) ?? '')
   if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'sub', textContent: `Waits for ${job.waitsFor}` }))
   if (job.stage === 'needs-human') {
     node.append(el('div', { className: 'why' }, el('b', { textContent: REASONS[job.reason] ?? 'Needs you' }), job.note))
   }
+  if (job.stage === 'reviewed' && job.note) node.append(el('div', { className: 'sub', textContent: job.note }))
   node.append(links(job, true) ?? '')
   return node
 }
 
-function mergedRows(list, open) {
+function doneRows(list, open) {
   const rows = list.map(card)
   if (rows.length <= RECENT) return rows
   const summary = el('summary', { textContent: `${rows.length - RECENT} older` })
@@ -379,11 +386,11 @@ function renderBoard() {
   const olderOpen = $('older')?.open ?? false
   $('board').replaceChildren(...GROUPS.map(([name, stages]) => {
     const list = jobs.filter((j) => stages.includes(j.stage))
-    const merged = name === 'Merged'
-    if (merged) list.reverse() // newest first
+    const done = stages.includes('merged')
+    if (done) list.reverse() // newest first
     const cls = `col${list.length ? '' : ' none'}${name === 'Needs you' && list.length ? ' alert' : ''}`
     return el('section', { className: cls }, el('h2', {}, name, el('span', { textContent: list.length || '' })),
-      ...(merged ? mergedRows(list, olderOpen) : list.map(card)))
+      ...(done ? doneRows(list, olderOpen) : list.map(card)))
   }))
   $('empty').hidden = jobs.length > 0
   if (job) focusJob(job, key)
@@ -419,6 +426,7 @@ async function poll() {
 let open = null // { id, file, text, files, facts }
 
 const pathsOf = (job) => [
+  ['Comment', 'comment.md'], ['Pull request', 'pr.md'],
   ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Build', 'build.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
   ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'],

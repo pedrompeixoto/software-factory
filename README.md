@@ -4,10 +4,10 @@ A [Claude Code](https://code.claude.com) plugin that takes tickets or descriptio
 
 <img src="assets/flow.svg" alt="Each job goes through intake, plan, build, review (UI / UX, security and code), approve, PR and merge, and the PR waits for you by default. Intake may stop with questions for you, and review can send a job back to build with changes, for at most 2 fix rounds. If a PR is watched, fixes are added to it while it waits." width="720">
 
-- **Each job is isolated.** It gets its own branch and git worktree. Up to three jobs run at once, and jobs that would edit the same files wait for each other.
+- **Each job is isolated.** It gets its own git worktree, and its own branch if it changes code. Up to three jobs run at once, and jobs that would edit the same files wait for each other.
 - **It asks before it guesses.** Intake reads each job against your code. If it is clear, it goes on. If it needs a decision from you, it asks for your input. 
 - **Multiple agents, each with one role.** They get their context from files (`spec.md`, `build.md`, the reviews).
-- **You decide what merges.** By default every job stops at a pull request and waits for you, with the option to auto merge low risk changes.
+- **You decide what merges.** By default every job that changes code stops at a pull request and waits for you, with the option to auto merge low risk changes.
 - **A live dashboard** on your own computer shows every job, its reviews and its files.
 
 ## Install
@@ -42,6 +42,7 @@ This looks at your project and writes `.claude/factory.md`: how to set it up, wh
 | `/factory:approve <job-id>` | Merges a job that is waiting for your review |
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
 | `/factory:watch <job-id>` | Looks after a job's open PR until it is ready. Add `stop` to end it |
+| `/factory:review <PR>` | Reviews an open PR that the factory didn't open, `#12` or its link, and posts the result on it |
 | `/factory:board` | Shows the jobs and the dashboard link |
 | `/factory:init` | Writes or reviews `.claude/factory.md` |
 
@@ -105,6 +106,21 @@ Before you use it, know that:
 - **It posts public replies from your GitHub account.** Each one says that it is automated.
 - **It acts only on comments from owners, members and collaborators** of the repo. It lists comments from others and from bots for you, without reading or answering them. Models can still be fooled by a comment or a log.
 - **Each push runs your CI,** with the secrets that it has.
+
+## Reviewing a PR from outside the factory
+
+`/factory:review <PR>` has the three reviewers look at an open PR that the factory didn't open: yours, a teammate's, or one from a fork. Give its number or its link. It must be in this project's repo.
+
+- **It only reports.** It never fixes, pushes, approves, requests changes or merges.
+- **You get the result** in the session, on the dashboard (under "In review" while it runs, then under "Done"), and as one comment on the PR.
+- **It starts only when you type the command.** Run it again after new commits. Each run posts a new comment and leaves the older ones.
+
+Before you use it, know that:
+
+- **It can run the author's code on your computer:** the setup, the tests and the app. That code runs as you: it can read and change your files, and use your sign-ins, such as `gh`. Look at the PR first, above all if it is from a stranger.
+- **The comment is public on a public repo, comes from your GitHub account and is posted without asking you again.** It says that it is automated and not an approval.
+- **Models can be fooled** by the PR's text or code. Agents are told to treat it as data, but don't take a "Pass" as proof that a PR is safe.
+- **Files listed under `## Setup` aren't copied,** because they may hold private values. If the app can't start without them, the PR is reviewed only by reading it.
 
 ## Models
 
