@@ -157,12 +157,15 @@
 const STAGES = [
   ['queued', 'Queued'], ['intake', 'Intake'], ['ready', 'Ready'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
   ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'], ['reviewed', 'Reviewed'],
+  ['watching', 'Watching'], ['watched', 'Watched'],
 ]
 const ACTIVE = ['intake', 'planning', 'building', 'reviewing', 'approving'] // one for each of STEPS
 const GROUPS = [
   ['Needs you', ['needs-human']], ['Intake', ['intake']], ['Up next', ['queued', 'ready']],
-  ['In progress', ['planning', 'building']], ['In review', ['reviewing', 'approving']], ['Done', ['merged', 'reviewed']],
+  ['In progress', ['planning', 'building']], ['In review', ['reviewing', 'approving', 'watching']],
+  ['Done', ['merged', 'reviewed', 'watched']],
 ]
+const REVIEW_OVER = ['reviewed', 'watching', 'watched'] // only for PRs that the factory didn't open
 const STEPS = ['Intake', 'Plan', 'Build', 'Review', 'Approve']
 const RECENT = 5 // done jobs to show before "older"
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
@@ -334,7 +337,7 @@ function latestRound(job) {
   if (!round) return null
   return el('div', { className: 'round' }, el('span', { textContent: `Round ${job.rounds.length}` }), ...REVIEWERS.map(([key, name]) => {
     const state = ['pass', 'changes', 'running'].includes(round[key]) ? round[key] : 'waiting'
-    const text = `${name}: ${state === 'waiting' && job.stage === 'reviewed' ? 'no verdict' : state}`
+    const text = `${name}: ${state === 'waiting' && REVIEW_OVER.includes(job.stage) ? 'no verdict' : state}`
     const mark = el('span', { className: `icon ${state}`, textContent: MARKS[state] })
     return image(el('span', { className: 'review', title: text }, mark, name), text)
   }))
@@ -353,13 +356,13 @@ function card(job) {
     return node
   }
   node.append(el('div', { className: 'meta' }, tags(job), age(job)))
-  if (!job.external) node.append(progressBar(job)) // the steps don't apply to a PR that is only reviewed
+  if (!job.external) node.append(progressBar(job)) // the steps don't apply to a PR that is only reviewed or watched
   node.append(latestRound(job) ?? '')
   if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'sub', textContent: `Waits for ${job.waitsFor}` }))
   if (job.stage === 'needs-human') {
     node.append(el('div', { className: 'why' }, el('b', { textContent: REASONS[job.reason] ?? 'Needs you' }), job.note))
   }
-  if (job.stage === 'reviewed' && job.note) node.append(el('div', { className: 'sub', textContent: job.note }))
+  if (REVIEW_OVER.includes(job.stage) && job.note) node.append(el('div', { className: 'sub', textContent: job.note }))
   node.append(links(job, true) ?? '')
   return node
 }

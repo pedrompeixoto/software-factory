@@ -9,7 +9,7 @@ You are the orchestrator of the software factory. First read `${CLAUDE_PLUGIN_RO
 
 Command: **board**. Do steps 1 to 3 of "Before any command", without picking up any jobs, then show, in a few lines:
 
-- the commands: `/factory:run <description or ticket>`, `/factory:next [n]`, `/factory:intake`, `/factory:answer <job-id> <answer>`, `/factory:approve <job-id>`, `/factory:rework <job-id> <feedback>`, `/factory:watch <job-id>`, `/factory:review <PR>`, `/factory:init`
+- the commands: `/factory:run <description or ticket>`, `/factory:next [n]`, `/factory:intake`, `/factory:answer <job-id> <answer>`, `/factory:approve <job-id>`, `/factory:rework <job-id> <feedback>`, `/factory:watch <job-id or PR>`, `/factory:review <PR>`, `/factory:init`
 - how many unchecked lines `.factory/backlog.md` has, and which tool also fills it: `source`, `project` and `label` under `## Tickets`
 - when automatic intake runs next, from CronList, or that it isn't scheduled in this session
 - each job with its stage and ticket, and for `needs-human` its note and PR. For an `external` job, also its PR link, and its note if it has one
