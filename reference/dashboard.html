@@ -388,7 +388,7 @@ let open = null // { id, file, text, files, facts }
 const pathsOf = (job) => [
   ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Build', 'build.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
-  ['Decision', 'decision.md'], ['Feedback', 'feedback.md'],
+  ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'],
 ]
 
 /** Replaces the content of a part of the panel. Focus stays on the same item, or goes to Close if that is gone. */

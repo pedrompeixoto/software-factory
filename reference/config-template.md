@@ -7,9 +7,11 @@ Every factory agent reads this file. Keep it short and true.
 - merge: ask
 - base: main
 - parallel: 3
+- watch: ask
 
 <!-- merge: `ask` opens a PR and waits for /factory:approve. `auto` lets the approver merge low-risk jobs with nobody looking.
-base: the branch jobs start from and merge into. parallel: 1 to 3 jobs at once. -->
+base: the branch jobs start from and merge into. parallel: 1 to 3 jobs at once.
+watch: fixes CI, conflicts and clear review comments on a waiting PR, and replies to comments. `ask` starts only with /factory:watch. `auto` starts by itself for every PR that waits. -->
 
 ## Models
 
