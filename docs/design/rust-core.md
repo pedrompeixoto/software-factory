@@ -6,7 +6,7 @@ Status: proposal. Nothing here is built yet.
 
 Move the factory's rules out of prompts and into a small Rust program, `factory`. The program owns state, git, GitHub and the merge rules. The skills ask it what to do next, start the agents, and talk to the user. The agents keep the work that needs judgment.
 
-The aim is hardening first, and speed second.
+Hardening and speed are both priorities. Moving the bookkeeping from prompts to code serves both: code follows a rule every time, and it takes no model time or tokens.
 
 ## Why
 
@@ -26,6 +26,7 @@ Today the orchestrator is a model that follows about 12,000 words of instruction
 3. Text from outsiders never passes through a shell.
 4. A session that is cut off can always go on from a known state.
 5. Users need only Claude Code, `git` and `gh`: no `python3` and no `jq`.
+6. The factory is faster: a job and a watch spend less time and fewer tokens outside the agents' own work than they do today. Measure both before step 1, and again after each step.
 
 **Not goals:** a hosted service, a database, Windows, or replacing Claude Code's own agents. The core doesn't call a model.
 
@@ -186,7 +187,7 @@ Each step is a release of its own, and the factory works after each one.
 | 4. Watch | `watch`, outside PRs | Most of `watch-pr.md` and `review-pr.md` | A PR with failed CI, a conflict and a comment gets ready |
 | 5. Dashboard | `serve` | `python3` | The dashboard works as it does now |
 
-Step 1 comes first because it proves the hardest part to change later: building and delivering a binary. Step 3 is where most of the safety comes from. If steps 1 and 2 go well, step 3 could be moved forward.
+Step 1 comes first because it proves the hardest part to change later: building and delivering a binary. Steps 2 and 4 are where most of the speed comes from, since they remove most of the instructions that a model follows today. Step 3 is where most of the safety comes from. If steps 1 and 2 go well, step 3 could be moved forward.
 
 **The jobs that are under way.** `use-board-script` and `load-state` are still worth merging. They make the instructions call commands, and step 1 only changes which program answers. A separate job to harden `state.sh` isn't needed, since step 1 replaces it.
 
