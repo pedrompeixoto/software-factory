@@ -112,7 +112,7 @@ Before you use it, know that:
 `/factory:review <PR>` has the three reviewers look at an open PR that the factory didn't open: yours, a teammate's, or one from a fork. Give its number or its link. It must be in this project's repo.
 
 - **It only reports.** It never fixes, pushes, approves, requests changes or merges.
-- **You get the result** in the session, on the dashboard under "Done", and as one comment on the PR.
+- **You get the result** in the session, on the dashboard (under "In review" while it runs, then under "Done"), and as one comment on the PR.
 - **It starts only when you type the command.** Run it again after new commits. Each run posts a new comment and leaves the older ones.
 
 Before you use it, know that:

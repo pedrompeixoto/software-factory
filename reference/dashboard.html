@@ -29,7 +29,7 @@
   #status { color: var(--muted); }
   #status.bad { color: var(--danger); }
 
-  #board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; padding: 0 28px 28px; }
+  #board { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; padding: 0 28px 28px; }
   .col h2 { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 12px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
   .col.alert h2 { color: var(--human); border-color: var(--human); }
 
@@ -108,6 +108,10 @@
   .verdict.good { color: var(--done); }
   .verdict.bad { color: var(--danger); }
 
+  @media (min-width: 1101px) and (max-width: 1350px) { /* six columns still fit, with less space around them */
+    #board { gap: 12px; }
+    .card:not(.merged) { padding: 12px; }
+  }
   @media (max-width: 1100px) {
     #board { grid-template-columns: minmax(0, 1fr); padding: 0 16px 16px; }
     .col.none { display: none; }
@@ -157,7 +161,7 @@ const STAGES = [
 const ACTIVE = ['intake', 'planning', 'building', 'reviewing', 'approving'] // one for each of STEPS
 const GROUPS = [
   ['Needs you', ['needs-human']], ['Intake', ['intake']], ['Up next', ['queued', 'ready']],
-  ['In progress', ['planning', 'building', 'reviewing', 'approving']], ['Done', ['merged', 'reviewed']],
+  ['In progress', ['planning', 'building']], ['In review', ['reviewing', 'approving']], ['Done', ['merged', 'reviewed']],
 ]
 const STEPS = ['Intake', 'Plan', 'Build', 'Review', 'Approve']
 const RECENT = 5 // done jobs to show before "older"
