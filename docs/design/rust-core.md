@@ -4,7 +4,9 @@ Status: proposal. Nothing here is built yet.
 
 ## Summary
 
-Move the factory's rules out of prompts and into a small Rust program, `factory`. The program owns state, git, GitHub, the merge rules and the dashboard. The skills ask it what to do next, start the agents, and talk to the user. The agents keep the work that needs judgment.
+Move the factory's rules out of prompts and into a small Rust program, `factory`. The program owns state, git, GitHub and the merge rules. The skills ask it what to do next, start the agents, and talk to the user. The agents keep the work that needs judgment.
+
+The dashboard becomes a desktop app with its own window, in the same Rust project. It is optional: the factory works without it.
 
 Hardening and speed are both priorities. Moving the bookkeeping from prompts to code serves both: code follows a rule every time, and it takes no model time or tokens.
 
@@ -25,20 +27,21 @@ Today the orchestrator is a model that follows about 12,000 words of instruction
 2. Every change of state is made by one tested function.
 3. Text from outsiders never passes through a shell.
 4. A session that is cut off can always go on from a known state.
-5. Users need only Claude Code, `git` and `gh`: no `python3` and no `jq`.
+5. Users need only Claude Code, `git` and `gh`: no `python3` and no `jq`. Only the desktop app may need more, on Linux.
 6. The factory is faster: a job and a watch spend less time and fewer tokens outside the agents' own work than they do today. Measure both before step 1, and again after each step.
+7. The dashboard is a desktop app that shows all of the user's projects in one window, with no local web server and no open port.
 
 **Not goals:** a hosted service, a database, Windows, or replacing Claude Code's own agents. The core doesn't call a model.
 
 ## Who does what
 
-| Core | Skills | Agents |
-|---|---|---|
-| Stages, slots, rounds, queue | Ask the core for the next step | Intake, plan, build, review, approve |
-| Worktrees, branches, pushes, PRs | Start and resume agents | Decide if a comment is clear |
-| Merge rules | Pass on questions and results | Fix code and conflicts |
-| Reading CI, tickets and comments | Schedule intake and watches | |
-| The dashboard: its page and its server | Tickets from MCP servers | |
+| Core | Skills | Agents | Desktop app |
+|---|---|---|---|
+| Stages, slots, rounds, queue | Ask the core for the next step | Intake, plan, build, review, approve | Shows the jobs, their reviews and files |
+| Worktrees, branches, pushes, PRs | Start and resume agents | Decide if a comment is clear | Shows several projects |
+| Merge rules | Pass on questions and results | Fix code and conflicts | |
+| Reading CI, tickets and comments | Schedule intake and watches | | |
+| Downloading and opening the app | Tickets from MCP servers | | |
 
 The core can't start an agent: only the Claude Code session can. It also can't reach MCP servers, so the skill reads Linear or Jira tickets and hands them over as a file.
 
@@ -81,7 +84,7 @@ Actions are `spawn`, `resume`, `ask`, `tell`, `run-checks`, `wait` and `idle`. `
 | `factory next`, `factory done` | Drive the loop |
 | `factory merge <job>` | Checks every merge rule, then merges |
 | `factory watch <job or PR>` | One check of a watched PR: CI, conflicts, new comments |
-| `factory serve` | Serves the dashboard, which is built into the binary, on 127.0.0.1 only |
+| `factory app` | Opens the desktop app at this project, and downloads it the first time |
 | `factory guard` | The hook below |
 
 ## The merge rules
@@ -116,26 +119,29 @@ Agents run shell commands as the user. They can write any file that the user can
 2. **A plugin hook** runs `factory guard` before Bash, Write and Edit calls. It denies direct changes to `board.json`, force-pushes to factory branches, and `gh pr merge` for a PR on the board. It must stay silent about everything else, because a plugin's hooks run in all of the user's projects. Claude Code's docs call hook filters on Bash commands best effort, so this catches accidents and isn't a wall.
 3. **Branch protection on GitHub** is the only real wall. `main` in this repo has none today. `/factory:init` should check for it and recommend it, above all with `merge: auto`.
 
-**Proving that the user approved.** The core can't tell who ran `factory merge`. A hook on the prompt that the user types could record `/factory:approve <job>` before the model sees it, and the core would accept only that record. This needs a short trial first: see the open questions.
+**Proving that the user approved.** The core can't tell who ran `factory merge`. A hook on the prompt that the user types could record `/factory:approve <job>` before the model sees it, and the core would accept only that record. This needs a short trial first. A button in the desktop app is another option. For both, see the open questions.
 
 Hooks that fail to start let the call go ahead by default. Setting `onFailure` to `block` changes that, but needs Claude Code 2.1.295 or later, and a missing binary would then block the user's work everywhere. The guard should therefore fail open.
 
 ## State
 
-- `board.json` keeps its place and format, so the dashboard and existing projects go on working. Unknown fields are kept.
+- `board.json` keeps its place and format, so existing projects go on working. Unknown fields are kept. The desktop app reads it through the shared library and, while it is read-only, never writes it.
 - Every write takes a file lock, writes a temporary file and renames it. The lock belongs to the process, so it is released if the process dies.
 - Each job gets a `log.jsonl`: time, old stage, new stage, commit and reason. It answers "why did this merge?".
 - Before a push, a PR or a merge, the core writes down what it is about to do. If it is cut off, the next run looks at GitHub to see if it happened, and never does it twice.
 - `next` works out what to do from the files alone, so a new session goes on where the last one stopped.
 
-## The dashboard
+## The desktop app
 
-The dashboard is part of the core. It stays a local web page, opened in the browser.
+The dashboard is a desktop app with its own window, not a page in a browser. It is a program of its own, next to `factory`, so that the command that skills call stays small, starts fast and works without a screen.
 
-- Its page moves from `reference/dashboard.html` to `core/dashboard.html`, and is built into the binary. It stays one file of plain HTML, CSS and JavaScript, so it needs no build step of its own.
-- `factory serve` serves the page and the files in `.factory/` that it reads. It listens on 127.0.0.1 only and changes nothing.
-- Projects no longer get a copy of the page in `.factory/`.
-- A server that is already running keeps the page that it was built with. So after an update, the factory replaces a server of its own project that is from another version, also the old `python3` one.
+- **Window:** it is built with [Tauri](https://v2.tauri.app/), which shows HTML in the system's own web view. So `reference/dashboard.html` can be reused as its interface, still as plain HTML, CSS and JavaScript. It is built into the app, and asks the app for files instead of fetching them from a server.
+- **No server:** `python3`, the ports 8420 to 8429 and the copy of the page in `.factory/` go away. When a project moves to the app, the factory also stops the old server, if it still runs and answers with the project's `id`.
+- **Projects:** each project keeps its own board. The factory adds a project to a list in the user's own folder, outside any repo, when a skill first runs there. The app shows the projects on that list in one window, and says so if a folder is gone.
+- **Read-only at first,** as the dashboard is now. Buttons such as approve could come later: see the open questions.
+- **Outside text:** the interface can only ask for the board and the job files of a listed project. It can't run a command, and loads nothing from the network. Text is shown as text, never as HTML, and only `https://` links open, in the user's browser.
+
+The factory must work without the app: on a server, over SSH, or when it can't be downloaded. `/factory:board` then still shows the jobs in the session, and a failed download never stops a job.
 
 ## Outside text
 
@@ -149,33 +155,40 @@ The commands under `## Checks` do run in a shell, since they are the project's o
 
 ## Code
 
-A `core/` folder with one crate:
+A `core/` folder with one Rust workspace: a shared library and two programs.
 
-| Module | Holds |
+| Part | Holds |
 |---|---|
-| `rules` | The stages and the merge rules, as functions without side effects |
-| `board`, `config` | Reading and writing the project's files |
-| `git`, `github` | Starting `git` and `gh`, with time limits |
-| `serve` | The dashboard's page and its local server |
-| `cli` | Commands and output |
+| Library: `rules` | The stages and the merge rules, as functions without side effects |
+| Library: `board`, `config` | Reading and writing the project's files |
+| Library: `git`, `github` | Starting `git` and `gh`, with time limits |
+| Program: `factory` | Commands and output |
+| Program: the desktop app | The window and its interface, moved from `reference/dashboard.html` |
 
-`rules` takes the current state and a result, and returns the new state and the actions. It is where the tests go. Dependencies stay few: `serde`, `serde_json` and a glob matcher.
+`rules` takes the current state and a result, and returns the new state and the actions. It is where the tests go. Dependencies stay few: `serde`, `serde_json` and a glob matcher. Only the desktop app depends on Tauri, which brings many more, so `factory` never includes them.
 
 **Tests**
 
 - A table of every stage and result, with what must follow.
 - One test for each merge rule that breaks only that rule and expects a refusal.
 - `factory board` against `board.sh`: the same calls must give the same board.
-- `factory serve` gives the page and the board, and can't be reached from another computer.
+- The app gives its interface only the files of a listed project, changes none of them, and opens no port.
+- `factory` runs on a computer with no screen and no web view library.
 - Whole runs in temporary repos with a fake `gh`, also cut off at each step.
 
 ## Getting it to users
 
 The plugin is installed from git, so it has no build step to compile Rust on the user's computer.
 
-1. CI builds binaries for macOS (arm64, x86_64) and Linux (arm64, x86_64, static), and publishes them as a GitHub release, `core-v<version>`.
-2. The plugin has a file, `scripts/core.lock`, with that version and the SHA-256 of each binary.
+1. CI builds `factory` for macOS (arm64, x86_64) and Linux (arm64, x86_64, static), and publishes them as a GitHub release, `core-v<version>`.
+2. The plugin has a file, `scripts/core.lock`, with that version and the SHA-256 of each download.
 3. `scripts/factory`, a short `sh` script, finds the binary in `~/.cache/software-factory/<version>/`. If it isn't there, it downloads it, checks the SHA-256, and only then runs it. If the sum is wrong, it deletes the file and stops.
+
+The desktop app is in the same release, but apart: `factory app` downloads it only when the user first opens it, with the same version and SHA-256 checks. What it costs:
+
+- **Larger downloads.** The app is larger than the command. Users who never open it don't pay for that.
+- **Signing on macOS.** If people download the app in a browser, macOS warns about it unless it is signed and notarized, which needs a paid Apple Developer account and secrets in CI. A download by `factory app` should avoid the warning, but that needs a trial.
+- **A web view library on Linux.** The app needs WebKitGTK (`webkit2gtk-4.1`), so it can't be one static file as `factory` is. If the library is missing, `factory app` says what to install.
 
 The sums are in the plugin's own repo, so a changed release file alone can't reach users.
 
@@ -196,9 +209,9 @@ Each step is a release of its own, and the factory works after each one.
 | 2. Loop | `add`, `next`, `done`, `answer`, `rework` | Most of `loop.md` and `tickets.md` | A job runs from description to PR, also when cut off at any step |
 | 3. Merge | `merge`, protected paths, `guard` | The merge steps in `loop.md` | Every merge rule has a test that expects a refusal |
 | 4. Watch | `watch`, outside PRs | Most of `watch-pr.md` and `review-pr.md` | A PR with failed CI, a conflict and a comment gets ready |
-| 5. Dashboard | `serve`, with the page in the binary | `python3`, `reference/dashboard.html` and its copy in `.factory/` | The dashboard works as it does now, served by the binary alone |
+| 5. Desktop app | The app, `factory app`, the list of projects | `python3`, the local server and its ports, `reference/dashboard.html` | The app shows what the dashboard shows now, for two projects in one window, and a job still runs without the app |
 
-Step 1 comes first because it proves the hardest part to change later: building and delivering a binary. Steps 2 and 4 are where most of the speed comes from, since they remove most of the instructions that a model follows today. Step 3 is where most of the safety comes from. If steps 1 and 2 go well, step 3 could be moved forward.
+Step 1 comes first because it proves the hardest part to change later: building and delivering a binary. Steps 2 and 4 are where most of the speed comes from, since they remove most of the instructions that a model follows today. Step 3 is where most of the safety comes from. If steps 1 and 2 go well, step 3 could be moved forward. Step 5 comes last because nothing else needs it, and until then the dashboard works as it does now.
 
 **The jobs that are under way.** `use-board-script` and `load-state` are still worth merging. They make the instructions call commands, and step 1 only changes which program answers. A separate job to harden `state.sh` isn't needed, since step 1 replaces it.
 
@@ -206,12 +219,15 @@ Step 1 comes first because it proves the hardest part to change later: building 
 
 - **Two sets of rules during the move.** Each step must delete the instructions that it replaces, in the same PR.
 - **The factory changes itself.** It runs from the installed copy, so a bad change shows only after a release. Try each release in a test project first.
-- **More to maintain.** CI, releases and four binaries are new work for a project that has none of it.
+- **More to maintain.** CI, releases, four binaries of `factory` and a desktop app for each system are new work for a project that has none of it.
 - **Less flexible.** A model can improvise when something odd happens; code stops. Every refusal must say what is wrong and how to go on.
+- **The app looks different on each system.** It uses the system's web view, so an old one can lack something that the interface needs. Test it on macOS and Linux, and keep the interface plain.
 
 ## Open questions
 
 1. **Download or commit the binaries?** Recommended: download, with the sums in the repo.
-2. **Can a prompt hook record the user's approval?** Try it before step 3. If it can't, the core trusts the skill, which only the user can start.
+2. **Can a prompt hook record the user's approval?** Try it before step 3. If it can't, the core trusts the skill, which only the user can start. Another option, after step 5, is an approve button in the desktop app: a click there could be the proof, since a model can't type it in the session. Neither is a wall, because an agent that runs as the user could still write the record itself.
 3. **Should checks have a form that code can read?** `## Checks` is prose with conditions, such as "if `start.sh` changed". Recommended: start with the `run-checks` action, where the session runs them and reports, and add a stricter form later if it is needed.
 4. **Turn on branch protection for `main` now?** Recommended: yes. It doesn't depend on any of this.
+5. **Should the app get buttons, such as approve, answer and rework?** Recommended: start read-only, and decide after step 5. The app would then have to change state through the same tested functions as `factory`.
+6. **Sign and notarize the macOS app?** Recommended: first try if a download by `factory app` opens without a warning. If it does, sign only when people need to download the app in a browser.
