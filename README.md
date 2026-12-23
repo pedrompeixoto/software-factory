@@ -12,7 +12,7 @@ A [Claude Code](https://code.claude.com) plugin that takes tickets or descriptio
 
 ## Install
 
-You need Claude Code, `git`, `python3`, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and a project whose `origin` is on GitHub.
+You need Claude Code, `git`, `python3`, `jq`, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and a project whose `origin` is on GitHub.
 
 In Claude Code:
 
@@ -168,7 +168,7 @@ In your project:
 | `.factory/` | Board, backlog, specs and reviews | No, excluded locally |
 | `.claude/worktrees/` | A working copy for each job | No, excluded locally |
 
-In this repo, `reference/orchestrator.md` is the core that every command but `/factory:init` reads first. Next to it, `loop.md`, `tickets.md`, `review-pr.md` and `watch-pr.md` have the parts that only some commands need. `agents/` has the seven agents, `skills/` has the commands, and `scripts/start.sh` prepares a project and starts its dashboard.
+In this repo, `reference/orchestrator.md` is the core that every command but `/factory:init` reads first. Next to it, `loop.md`, `tickets.md`, `review-pr.md` and `watch-pr.md` have the parts that only some commands need. `agents/` has the seven agents, `skills/` has the commands, `scripts/start.sh` prepares a project and starts its dashboard, and `scripts/board.sh` changes the board. The factory doesn't use `scripts/board.sh` yet.
 
 The dashboard is a small local web server that only your computer can reach. It shows the project's folder name in its header and browser tab, so you can tell several projects apart. It keeps running after you close Claude Code. To stop it, run `kill $(cat .factory/server.pid)` in the project.
 

@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Set the software factory up for this project by writing `.claude/factory.md`, which every factory agent reads.
 
-1. Check what is needed: this is a git repository with a GitHub remote named `origin`, and `gh auth status` and `python3 --version` work. Report anything missing. Carry on with the file either way.
+1. Check what is needed: this is a git repository with a GitHub remote named `origin`, and `gh auth status`, `python3 --version` and `jq --version` work. Report anything missing. Carry on with the file either way.
 2. If `.claude/factory.md` exists, read it, and only suggest changes. Never overwrite it without asking.
 3. Read the project: README, CLAUDE.md, manifests, CI workflows, test setup and folder layout. Take commands from there, never from guesses.
 4. Fill in `${CLAUDE_PLUGIN_ROOT}/reference/config-template.md`, keeping its headings and the keys under `## Settings` and `## Models`. Delete the hints. Write "None" where a section doesn't apply. Leave `merge: ask` and `watch: ask` as they are: only the user turns on `auto`. Leave every model at `default` unless the user asks for another; don't ask about it.
