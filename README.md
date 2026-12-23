@@ -2,7 +2,7 @@
 
 A [Claude Code](https://code.claude.com) plugin that takes tickets or descriptions and implements it.
 
-<img src="assets/flow.svg" alt="Each job goes through intake, plan, build, review (UI / UX, security and code), approve, PR and merge, and the PR waits for you by default. Intake may stop with questions for you, and review can send a job back to build with changes, for at most 2 fix rounds. If a PR is watched, its fixes go back to review." width="720">
+<img src="assets/flow.svg" alt="Each job goes through intake, plan, build, review (UI / UX, security and code), approve, PR and merge, and the PR waits for you by default. Intake may stop with questions for you, and review can send a job back to build with changes, for at most 2 fix rounds." width="720">
 
 - **Each job is isolated.** It gets its own branch and git worktree. Up to three jobs run at once, and jobs that would edit the same files wait for each other.
 - **It asks before it guesses.** Intake reads each job against your code. If it is clear, it goes on. If it needs a decision from you, it asks for your input. 
@@ -90,8 +90,7 @@ claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 
 A PR that waits for you can fail its checks, get conflicts or collect comments. `/factory:watch <job-id>` looks after it until it is merged, closed or ready for you, and then shows a summary.
 
-- **It fixes** failed checks, merge conflicts and review comments that ask for a clear change. It retries a flaky check once, and replies to comments.
-- **Every fix goes back to the three reviewers,** and is pushed only when your checks and all three pass. If they still want changes after 2 fix rounds, nothing is pushed and it asks you.
+- **It fixes** failed checks, merge conflicts and review comments that ask for a clear change. It retries a flaky check once, runs your checks before each push, and replies to comments.
 - **It leaves to you** design questions, unclear comments, failures that are also on your base branch, and changes to CI, deployment, secrets or dependencies that weren't planned. After 2 failed attempts at the same fix, it stops and asks.
 - **It never merges,** approves or force-pushes, and is told never to skip or weaken a test.
 - **It checks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. The next factory command in a new session picks it up again. Use auto mode for it: otherwise a check stops at the first permission prompt until you answer.
@@ -99,8 +98,7 @@ A PR that waits for you can fail its checks, get conflicts or collect comments. 
 
 Before you use it, know that:
 
-- **It pushes commits to a PR that you may have read already.** The summary lists them. Look at them before you merge.
-- **Each fix costs a builder and three reviewers,** and more if they ask for changes.
+- **It pushes commits that the three reviewers haven't seen.** The summary lists them. Look at them before you merge.
 - **It posts public replies from your GitHub account.** Each one says that it is automated.
 - **It acts only on comments from owners, members and collaborators** of the repo. It lists comments from others and from bots for you, without reading or answering them. Models can still be fooled by a comment or a log.
 - **Each push runs your CI,** with the secrets that it has.

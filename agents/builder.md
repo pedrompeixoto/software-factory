@@ -24,7 +24,6 @@ Your file: `JOB/build.md`.
 - Don't fix a failure that the PR didn't cause, and don't touch CI, deployment, secrets or dependencies unless `spec.md` lists that file. Report it instead.
 - Never skip, delete or weaken a test.
 - Run the checks, commit, and add a `## Watch fix <n>` section to `build.md` with the result of each problem: fixed, not caused by the PR, or needs a decision, and why. The orchestrator pushes and replies.
-- The three reviewers see your fix before it is pushed. If you are also pointed at a `JOB/round-<n>/`, do what **Fix rounds** says, within the limits above.
 
 ## Factory rules
 
