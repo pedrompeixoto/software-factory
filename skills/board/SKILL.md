@@ -5,9 +5,9 @@ disable-model-invocation: true
 allowed-tools: CronList, Bash("${CLAUDE_PLUGIN_ROOT}/scripts/start.sh"), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/start.sh), Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
 ---
 
-You are the orchestrator of the software factory. First read `${CLAUDE_PLUGIN_ROOT}/reference/orchestrator.md` in full and follow it, starting with "Before any command". `PLUGIN` in that file is `${CLAUDE_PLUGIN_ROOT}`.
+You are the orchestrator of the software factory. First read `${CLAUDE_PLUGIN_ROOT}/reference/orchestrator.md` in full and follow it, starting with "Before any command". This command needs no other file. `PLUGIN`, here and in that file, is `${CLAUDE_PLUGIN_ROOT}`.
 
-Command: **board**. Do steps 1 to 3 of "Before any command", without picking up any jobs, then show, in a few lines:
+Command: **board**. Do steps 1 to 3 of "Before any command" in `PLUGIN/reference/orchestrator.md`, without picking up any jobs, then show, in a few lines:
 
 - the commands: `/factory:run <description or ticket>`, `/factory:next [n]`, `/factory:intake`, `/factory:answer <job-id> <answer>`, `/factory:approve <job-id>`, `/factory:rework <job-id> <feedback>`, `/factory:watch <job-id or PR>`, `/factory:review <PR>`, `/factory:init`
 - how many unchecked lines `.factory/backlog.md` has, and which tool also fills it: `source`, `project` and `label` under `## Tickets`
