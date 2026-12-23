@@ -36,7 +36,7 @@ A Claude Code plugin named `factory`, and the marketplace that lists it. This re
 - `reference/config-template.md`: what `/factory:init` turns into a project's `.claude/factory.md`.
 - `reference/dashboard.html`: the dashboard, one file of plain HTML, CSS and JavaScript.
 - `scripts/start.sh`: prepares `.factory/` in a project and starts its dashboard.
-- `scripts/board.sh`: changes a job on the board. Nothing calls it yet.
+- `scripts/board.sh`: changes a job on the board. The orchestrator uses it for every change.
 - `.claude-plugin/`: the plugin and marketplace manifests.
 
 Rules that a change must not break:
