@@ -41,7 +41,7 @@ This looks at your project and writes `.claude/factory.md`: how to set it up, wh
 | `/factory:answer <job-id> <answer>` | Answers the questions of a job that needs your input |
 | `/factory:approve <job-id>` | Merges a job that is waiting for your review |
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
-| `/factory:watch <job-id>` | Looks after a job's open PR until it is ready. Add `stop` to end it |
+| `/factory:watch <job-id or PR>` | Looks after an open PR until it is ready: a job's, or one that the factory didn't open, `#12` or its link. Add `stop` to end it |
 | `/factory:review <PR>` | Reviews an open PR that the factory didn't open, `#12` or its link, and posts the result on it |
 | `/factory:board` | Shows the jobs and the dashboard link |
 | `/factory:init` | Writes or reviews `.claude/factory.md` |
@@ -97,7 +97,7 @@ A PR that waits for you can fail its checks, get conflicts or collect comments. 
 - **It never approves or force-pushes,** and is told never to skip or weaken a test.
 - **It checks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. A fix that is under way may take up to half an hour longer. In a new session, the next factory command except `board` and `init` picks the watch up again. Use auto mode for it: otherwise a check stops at the first permission prompt until you answer.
 - **To end it early,** use `/factory:watch <job-id> stop`. `/factory:approve` and `/factory:rework` end it too. A fix that isn't pushed yet is taken out of the worktree and kept in a local branch, `factory-dropped/<job-id>-<n>`.
-- **`watch`** under `## Settings` in `.claude/factory.md` is `ask` by default: a watch starts only when you type the command. With `auto`, it starts by itself for every PR that waits for you.
+- **`watch`** under `## Settings` in `.claude/factory.md` is `ask` by default: a watch starts only when you type the command. With `auto`, it starts by itself for every PR of the factory that waits for you.
 
 Before you use it, know that:
 
@@ -107,11 +107,26 @@ Before you use it, know that:
 - **It acts only on comments from owners, members and collaborators** of the repo. It lists comments from others and from bots for you, without reading or answering them. Models can still be fooled by a comment or a log.
 - **Each push runs your CI,** with the secrets that it has.
 
+### A PR from outside the factory
+
+`/factory:watch <PR>` does the same for an open PR in this project's repo that the factory didn't open: yours, a teammate's, or one from a fork. Give its number or its link. The PR shows under "In review" on the dashboard, then under "Done", also if something is left for you: its note and the summary say what.
+
+- **It never merges, approves or closes such a PR,** also with `merge: auto`.
+- **It pushes fixes to the PR's own branch.** On a fork, that works only if its author allows edits by maintainers. If you can't push there, or the branch is protected, it doesn't start.
+- **It starts only when you type the command,** also with `watch: auto`.
+- **A fix never touches** CI, deployment, secrets or dependencies. Files listed under `## Setup` aren't copied, so a check that needs them may not run.
+
+The rest above applies here too, except for merging, `/factory:approve` and `/factory:rework`. To end it early, use `/factory:watch <PR> stop`. Also know that:
+
+- **A fix can run the author's code on your computer:** the setup and the checks. That code runs as you: it can read and change your files, and use your sign-ins, such as `gh`. Look at the PR first, above all if it is from a stranger.
+- **A push from your account can start CI that GitHub would hold back for an outsider.** If the PR's branch is in your repo, that CI has your secrets. The watch never approves workflows that GitHub holds back.
+- **Nobody has reviewed the commits that it adds.** Look at them, or use `/factory:review <PR>`, before you merge.
+
 ## Reviewing a PR from outside the factory
 
 `/factory:review <PR>` has the three reviewers look at an open PR that the factory didn't open: yours, a teammate's, or one from a fork. Give its number or its link. It must be in this project's repo.
 
-- **It only reports.** It never fixes, pushes, approves, requests changes or merges.
+- **It only reports.** It never fixes, pushes, approves, requests changes or merges. To have the PR fixed too, [watch it](#a-pr-from-outside-the-factory).
 - **You get the result** in the session, on the dashboard (under "In review" while it runs, then under "Done"), and as one comment on the PR.
 - **It starts only when you type the command.** Run it again after new commits. Each run posts a new comment and leaves the older ones.
 
