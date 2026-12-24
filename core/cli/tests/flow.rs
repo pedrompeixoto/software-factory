@@ -899,3 +899,39 @@ fn a_job_that_was_paused_by_hand_can_go_on() {
     w.run("resume change-b");
     assert_eq!((w.stage("change-b"), &w.job("change-b")["reason"]), ("needs-human".into(), &json!("problem")));
 }
+
+#[test]
+fn a_stopped_builder_gets_no_more_work_in_the_same_session() {
+    let w = World::new(CONFIG);
+    w.until_build("change-a", "Change a", "src/a.txt");
+    w.run("started change-a build agent1");
+    assert_eq!(short(&w.run("pause change-a")), ["stop-agent", "idle"]);
+    assert_eq!(short(&w.run("resume change-a")), ["spawn build"]);
+
+    // The same for a fix that was stopped with its watch.
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    for (n, end) in [(1, "watch change-a stop"), (2, "pause change-a")] {
+        w.fake("mergeable", "CONFLICTING");
+        assert_eq!(short(&w.run("watch change-a")), ["spawn fix"], "{end}");
+        w.run(&format!("started change-a fix fixer{n}"));
+        assert_eq!(agents_to_stop(&w.run(end)), [format!("fixer{n}")]);
+    }
+    w.run("resume change-a");
+    w.write("inbox/change-a.md", "Again.");
+    assert_eq!(short(&w.run("rework change-a")), ["spawn build"]);
+}
+
+#[test]
+fn an_unused_approval_does_not_survive_a_pause() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    w.types("factory:approve", "change-a");
+    w.run("pause change-a");
+    w.types("factory:approve", "change-a");
+    assert!(w.try_run("approve change-a").is_err());
+    w.run("resume change-a");
+    assert!(w.try_run("approve change-a").unwrap_err().contains("no sign that the user approved"));
+    w.types("factory:approve", "change-a");
+    assert_eq!(short(&w.run("approve change-a")), ["run checks"]);
+}

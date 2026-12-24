@@ -332,8 +332,8 @@ const DO = {
   watch: { name: 'Watch', title: 'Watch this PR?', ok: 'Watch', text: 'For 2 hours, the factory fixes failed checks, conflicts and clear comments, pushes the fixes, and replies from your account.' },
   'stop-watch': { name: 'Stop watching', title: 'Stop watching this PR?', ok: 'Stop watching', text: 'A fix that isn’t pushed yet is kept in a branch.' },
   pause: { name: 'Pause', title: 'Pause this job?', ok: 'Pause', text: 'Its agents are stopped now. Its work so far stays, and you can resume it later.' },
-  resume: { name: 'Resume', main: true, title: 'Resume this job?', ok: 'Resume', text: 'It goes on from where it was, when a slot is free. A step that was cut off runs again.' },
-  stop: { name: 'Stop', title: 'Stop this job for good?', ok: 'Stop for good', text: 'This is final: the job can’t be resumed. Its worktree, branch, PR and ticket stay as they are.' },
+  resume: { name: 'Resume', main: true, title: 'Resume this job?', ok: 'Resume', text: 'It goes back to where it was. Work that was cut off runs again when a slot is free.' },
+  stop: { name: 'Stop', title: 'Stop this job for good?', ok: 'Stop for good', careful: true, text: 'This is final: the job can’t be resumed. Its worktree, branch, PR and ticket stay as they are.' },
   review: { name: 'Review again', title: 'Review this PR?', ok: 'Review', text: 'This may run its code on this computer. The result is posted on the PR from your account.' },
 }
 
@@ -352,8 +352,8 @@ function buttons(job, skip = []) {
 
 let submit = null
 
-/** Opens the small dialog. `send` gets the fields by name, and what it throws is shown. */
-function ask({ title, ok, body, send }) {
+/** Opens the small dialog. `send` gets the fields by name, and what it throws is shown. With `careful`, Enter alone cancels. */
+function ask({ title, ok, body, send, careful }) {
   $('ask-title').textContent = title
   $('ask-ok').textContent = ok
   $('ask-ok').disabled = false
@@ -361,13 +361,13 @@ function ask({ title, ok, body, send }) {
   $('ask-body').replaceChildren(...body)
   submit = send
   $('ask').showModal()
-  ;($('ask-body').querySelector('input, textarea') ?? $('ask-ok')).focus()
+  ;($('ask-body').querySelector('input, textarea') ?? $(careful ? 'ask-cancel' : 'ask-ok')).focus()
 }
 
 const field = (name, label, node, hint) => el('label', { className: 'wide' }, el('span', { textContent: label }), Object.assign(node, { name }), hint ? el('small', { textContent: hint }) : null)
 
 async function askFor(job, command) {
-  const { title, ok, text, words, questions } = DO[command]
+  const { title, ok, text, words, questions, careful } = DO[command]
   const body = [el('div', { className: 'sub', textContent: job.title || job.id })]
   if (questions) {
     const intake = (await inProject('files', { id: job.id }).catch(() => ({})))['intake.md'] ?? ''
@@ -375,9 +375,10 @@ async function askFor(job, command) {
     if (part) body.push(el('div', {}, ...markdown(part)))
   }
   if (text) body.push(el('div', { textContent: job.external && command === 'watch' ? `${text} This may run its code on this computer. The factory never merges it.` : text }))
+  if (job.watch && IN_PANEL.includes(command)) body.push(el('div', { textContent: 'The watch ends. A fix that isn’t pushed yet is kept in a branch.' }))
   if (job.reason === 'review' && command === 'approve') body.push(el('div', { className: 'error', textContent: 'A reviewer still asks for changes. This merges it anyway.' }))
   if (words) body.push(field('words', words, el('textarea')))
-  ask({ title, ok, body, send: (f) => inProject('act', { command, target: job.id, words: f.words ?? '' }) })
+  ask({ title, ok, body, careful, send: (f) => inProject('act', { command, target: job.id, words: f.words ?? '' }) })
 }
 
 $('ask').querySelector('form').onsubmit = async (e) => {

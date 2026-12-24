@@ -68,6 +68,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 `/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
 
 - **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next and Outside PR do the same as `/factory:run`, `/factory:next`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
+- **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it.
 - **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
 - **It opens no port, and loads nothing from the network.** Links open in your browser.

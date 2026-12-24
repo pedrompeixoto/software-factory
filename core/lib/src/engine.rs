@@ -275,7 +275,7 @@ impl Engine {
         let mut all = std::mem::take(&mut self.once);
         all.extend(actions);
         let running = self.running()?;
-        if all.iter().all(|a| ["tell", "listen", "schedule", "unschedule"].contains(&text(a, "do"))) {
+        if all.iter().all(|a| ["tell", "listen", "schedule", "unschedule", "stop-agent"].contains(&text(a, "do"))) {
             all.push(json!({ "do": if running.is_empty() { "idle" } else { "wait" } }));
         }
         Ok(json!({ "actions": all, "running": running }))
@@ -1074,20 +1074,25 @@ impl Engine {
         if watch::is_on(self, id)? {
             watch::end(self, id, "stopped", "")?;
         }
+        // An approval that wasn't used yet must not count later.
+        while project::take_proof(&self.project, "approve", id)? {}
         let run = self.project.run(id)?;
+        // Before the agents are forgotten, so that a second try still knows them if this fails.
+        if run["step"] == "checks" && self.worktree(id).exists() {
+            self.tidy(id)?;
+        }
         let mut gone = Vec::new();
         for (step, agent) in run["agents"].as_object().into_iter().flatten() {
             // `builder` only repeats `build` or `fix`. Only the session that started an agent can stop it.
             if step != "builder" && agent["session"] == self.session.as_str() {
                 self.once.push(json!({ "do": "stop-agent", "job": id, "to": agent["agent"] }));
                 gone.push(step.as_str());
+                if step == "build" || step == "fix" {
+                    gone.push("builder"); // a stopped agent gets no more work, so the next build starts a new one
+                }
             }
         }
-        self.edit(id, |run| forget(&mut run["agents"], &gone))?;
-        if run["step"] == "checks" && self.worktree(id).exists() {
-            self.tidy(id)?;
-        }
-        Ok(())
+        self.edit(id, |run| forget(&mut run["agents"], &gone))
     }
 
     /// Takes a job out of the loop, and notes in `run.json` how it gets back.
@@ -1129,6 +1134,7 @@ impl Engine {
     /// Puts a paused job back to where it was.
     pub fn resume(&mut self, id: &str) -> Result<()> {
         let job = self.need(id, "resume")?;
+        while project::take_proof(&self.project, "approve", id)? {} // typed while it was paused
         let run = self.project.run(id)?;
         let before = &run["paused"];
         let note = before["note"].as_str().filter(|n| !n.is_empty()).unwrap_or("null");
@@ -1160,6 +1166,7 @@ impl Engine {
         self.promote()?; // now, so that the user hears if it has to wait
         let (title, now) = (clean(text(&job, "title")), self.job(id)?);
         let say = match (text(&now, "stage"), now["waitsFor"].as_str()) {
+            ("needs-human", _) if text(&now, "note").is_empty() => format!("{title} waits for you again."),
             ("needs-human", _) => format!("{title} waits for you again: {}", text(&now, "note")),
             ("ready", _) => format!("{title} is ready again. Start it with /factory:next, or in the app."),
             ("queued", Some(other)) => format!("{title} is queued. It goes on when {other} is done, since both change the same files."),
