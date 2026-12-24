@@ -14,6 +14,7 @@ const HALTED = ['paused', 'stopped'] // nothing runs, and the board doesn't say 
 const STEPS = ['Intake', 'Plan', 'Build', 'Review', 'Approve']
 const RECENT = 5 // done jobs to show before "older"
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
+// reason_words in src/main.rs says the same in notifications, and must match
 const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
 const MARKS = { pass: '✓', changes: '✕', running: '●', waiting: '–' }
 // 24 x 24 paths. The marks are from Simple Icons (CC0).
