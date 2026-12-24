@@ -1,5 +1,6 @@
 //! The desktop app. Its interface can only ask for the board, the job files and the settings of a listed project, and
 //! leave requests for the Claude Code session that runs the factory there. It runs no command of its own on a project.
+//! To show the model of an agent that is still running, it also reads that agent's transcript, which Claude Code keeps.
 //! A thread notifies the user when a job of any listed project needs them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -7,7 +8,7 @@ use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
 use factory_core::text::clean;
-use factory_core::{Result, fail, github, rules, state};
+use factory_core::{Result, fail, github, models, rules, state};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -98,6 +99,11 @@ fn files(root: &str, id: &str) -> Result<Value> {
         if let Some(words) = p.read(id, &name) {
             out[name] = json!(words);
         }
+    }
+    // The model of a running step isn't in the file yet. Only the `factory` command writes it.
+    if let Some(mut agents) = p.read(id, "agents.json").and_then(|t| models::entries(&t)) {
+        models::fill(&mut agents, None);
+        out["agents.json"] = json!(Value::Object(agents).to_string());
     }
     Ok(out)
 }
@@ -426,7 +432,10 @@ mod tests {
         let root = dir.join("shop");
         std::fs::create_dir_all(root.join(".claude")).unwrap();
         // The other tests read the environment only through std, which has a lock for it.
-        unsafe { std::env::set_var("FACTORY_HOME", dir.join("home")) };
+        unsafe {
+            std::env::set_var("FACTORY_HOME", dir.join("home"));
+            std::env::set_var("CLAUDE_CONFIG_DIR", dir.join("claude"));
+        }
         let p = Project { root: root.clone() };
         for args in [&["init", "-q"][..], &["remote", "add", "origin", "https://github.com/acme/shop.git"]] {
             factory_core::git::out(&root, args).unwrap();
@@ -457,6 +466,19 @@ mod tests {
         p.save("a", "spec.md", "Hi").unwrap();
         assert_eq!(files(name, "a").unwrap(), json!({ "spec.md": "Hi", "log.jsonl": p.read("a", "log.jsonl") }));
         assert!(files(name, "../../.claude").is_err());
+
+        let kept = r#"{ "build": { "agent": "builder", "id": "a1", "session": "s1", "model": null }, "odd": 1 }"#;
+        p.save("a", "agents.json", kept).unwrap();
+        let build = || serde_json::from_str::<Value>(files(name, "a").unwrap()["agents.json"].as_str().unwrap()).unwrap()["build"].clone();
+        assert_eq!(build()["model"], Value::Null, "the agent hasn't replied yet");
+        let transcript = dir.join("claude/projects/-shop/s1/subagents/agent-a1.jsonl");
+        project::write(&transcript, "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-x-1\"}}\n").unwrap();
+        assert_eq!(build(), json!({ "agent": "builder", "id": "a1", "session": "s1", "model": "claude-x-1" }));
+        assert_eq!(p.read("a", "agents.json").unwrap(), kept, "the app doesn't write it");
+        for broken in ["{", "[]"] {
+            p.save("a", "agents.json", broken).unwrap();
+            assert!(files(name, "a").unwrap()["agents.json"].is_null());
+        }
 
         let change = |value: &str| vec![("Settings".to_string(), "merge".to_string(), value.to_string())];
         assert!(save_settings(name, "older", text, change("auto")).is_err());
