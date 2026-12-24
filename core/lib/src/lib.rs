@@ -1,5 +1,6 @@
 //! The rules and the state of the software factory. The `factory` command and the desktop app both use it.
 
+pub mod activity;
 pub mod board;
 pub mod config;
 pub mod engine;
