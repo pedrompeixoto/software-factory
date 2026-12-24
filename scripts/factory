@@ -43,7 +43,13 @@ target() {
     Linux) os=unknown-linux ;;
     *) fail "The factory runs on macOS and Linux." ;;
   esac
-  case $(uname -m) in
+  arch=$(uname -m)
+  if [ "$os $arch" = "apple-darwin x86_64" ]; then
+    # Under Rosetta, a Mac with Apple silicon also says x86_64.
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || fail "On a Mac, the factory needs Apple silicon. Intel Macs are not supported."
+    arch=arm64
+  fi
+  case $arch in
     arm64 | aarch64) echo "aarch64-$os" ;;
     x86_64 | amd64) echo "x86_64-$os" ;;
     *) fail "There is no download for this kind of processor." ;;
