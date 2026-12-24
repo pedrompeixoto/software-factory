@@ -1,0 +1,64 @@
+# Builds the programs for a tag such as core-v0.1.0 and publishes them. Copy the lines that the last job prints into
+# scripts/core.lock: the plugin runs only downloads whose SHA-256 is there.
+name: Release core
+on:
+  push:
+    tags: ['core-v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, name: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: x86_64-apple-darwin }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-musl, app: x86_64-unknown-linux-gnu, name: x86_64-unknown-linux }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl, app: aarch64-unknown-linux-gnu, name: aarch64-unknown-linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag must be the version
+        run: test "$GITHUB_REF_NAME" = "core-v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
+      - run: cargo test --locked
+      - run: cargo build --locked --release -p factory-cli --target ${{ matrix.target }}
+      - run: mkdir ../out && cp target/${{ matrix.target }}/release/factory ../out/factory-${{ matrix.name }}
+      - if: runner.os == 'macOS'
+        run: |
+          cd app && npx --yes @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }} --bundles app -- --locked
+          tar -czf ../../out/factory-app-${{ matrix.name }}.tar.gz -C ../target/${{ matrix.target }}/release/bundle/macos "Software Factory.app"
+      - if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --release -p factory-app --target ${{ matrix.app }}
+          tar -czf ../out/factory-app-${{ matrix.name }}.tar.gz -C target/${{ matrix.app }}/release factory-app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - run: |
+          cd out
+          { echo "version ${GITHUB_REF_NAME#core-v}"; sha256sum * | sed 's/  */ /'; } | tee "$RUNNER_TEMP/core.lock"
+          { echo 'For `scripts/core.lock`:'; echo '```'; cat "$RUNNER_TEMP/core.lock"; echo '```'; } > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" *
+        env:
+          GH_TOKEN: ${{ github.token }}

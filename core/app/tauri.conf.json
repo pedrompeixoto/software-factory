@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Software Factory",
+  "identifier": "com.github.pedrompeixoto.software-factory",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Software Factory", "width": 1440, "height": 900, "minWidth": 420, "minHeight": 400, "theme": "Dark", "backgroundColor": "#0e0e10" }],
+    "security": { "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png", "icons/icon.icns"], "category": "DeveloperTool", "macOS": { "signingIdentity": "-" } }
+}

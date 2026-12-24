@@ -1,0 +1,315 @@
+//! What must follow from a result, and what may merge. No side effects, so that every case can be tested.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Pass,
+    Changes,
+}
+
+/// What a job does next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// Ask the same agent once more: its file was missing or not valid.
+    Again,
+    Plan,
+    /// Intake is done, and the user starts it.
+    Ready,
+    Approve,
+    /// Back to the builder with the reviews.
+    Fix,
+    /// Merge without a human.
+    Merge,
+    /// Stop for a human: the reason, and what to say if no agent said it.
+    Human(&'static str, &'static str),
+}
+
+pub const MAX_ROUNDS: usize = 3;
+
+fn again_or(tries: u64, note: &'static str) -> Next {
+    if tries < 2 { Next::Again } else { Next::Human("problem", note) }
+}
+
+pub fn after_intake(first_line: Option<&str>, auto: bool, tries: u64) -> Next {
+    match first_line {
+        Some("READY") if auto => Next::Ready,
+        Some("READY") => Next::Plan,
+        Some("NEEDS INPUT") => Next::Human("input", "It has questions for you."),
+        _ => again_or(tries, "Intake gave no valid answer twice."),
+    }
+}
+
+pub fn verdict(first_line: Option<&str>) -> Option<Verdict> {
+    match first_line {
+        Some("VERDICT: PASS") => Some(Verdict::Pass),
+        Some("VERDICT: CHANGES") => Some(Verdict::Changes),
+        _ => None,
+    }
+}
+
+/// Only for a round in which all three reviewers gave a verdict.
+pub fn after_review(verdicts: [Verdict; 3], round: usize) -> Next {
+    if verdicts == [Verdict::Pass; 3] {
+        Next::Approve
+    } else if round < MAX_ROUNDS {
+        Next::Fix
+    } else {
+        Next::Human("review", "A reviewer still asks for changes after 3 rounds.")
+    }
+}
+
+/// What the approver wrote, and for which commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub approve: bool,
+    pub commit: String,
+}
+
+pub fn decision(text: &str) -> Option<Decision> {
+    let mut lines = text.lines().map(str::trim_end);
+    let approve = match lines.next()? {
+        "APPROVE" => true,
+        "ESCALATE" => false,
+        _ => return None,
+    };
+    let commit = lines.next()?.strip_prefix("Commit: ")?.trim();
+    (commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())).then(|| Decision { approve, commit: commit.into() })
+}
+
+/// All that decides if a job may merge.
+#[derive(Debug, Clone)]
+pub struct Facts {
+    pub external: bool,
+    /// The user approved this job, by typing the command or with the button.
+    pub user: bool,
+    pub auto: bool,
+    /// The last round, if it is complete.
+    pub verdicts: Option<[Verdict; 3]>,
+    /// The commit that the round looked at is in the branch.
+    pub reviewed: bool,
+    /// The job stopped after its last round, and the user approved it in spite of that.
+    pub stuck: bool,
+    pub decision: Option<Decision>,
+    pub outside_author: bool,
+    pub protected: Vec<String>,
+    /// `BASE` is merged in.
+    pub up_to_date: bool,
+    /// The commit that the checks passed for.
+    pub checked: Option<String>,
+    pub head: String,
+    /// The PR's head on GitHub.
+    pub remote_head: Option<String>,
+}
+
+/// The reasons why a job may not merge. Only an empty list lets it.
+pub fn may_merge(f: &Facts) -> Vec<String> {
+    let mut no = Vec::new();
+    let mut need = |ok: bool, why: &str| {
+        if !ok {
+            no.push(why.to_string());
+        }
+    };
+    let approved = f.decision.as_ref().is_some_and(|d| d.approve && d.commit == f.head);
+    need(!f.external, "The factory didn't open this PR, so it never merges it.");
+    if f.user {
+        need(f.stuck || f.verdicts == Some([Verdict::Pass; 3]), "The last round doesn't have three PASS verdicts.");
+        need(f.reviewed, "The branch doesn't contain the commit that was reviewed.");
+    } else {
+        need(f.auto, "It waits for the user's approval.");
+        need(f.verdicts == Some([Verdict::Pass; 3]), "The last round doesn't have three PASS verdicts.");
+        need(f.reviewed, "The branch doesn't contain the commit that was reviewed.");
+        need(approved, "The approver didn't approve exactly this commit.");
+        need(!f.outside_author, "Someone outside the project wrote the ticket.");
+        if !f.protected.is_empty() {
+            let more = if f.protected.len() > 3 { ", and more" } else { "" };
+            need(false, &format!("It changes protected paths: {}{more}.", f.protected[..f.protected.len().min(3)].join(", ")));
+        }
+    }
+    need(f.up_to_date, "The base branch has new commits that aren't merged in.");
+    need(f.checked.as_deref() == Some(f.head.as_str()), "The checks didn't pass for this commit.");
+    need(f.remote_head.as_deref() == Some(f.head.as_str()), "The PR's branch on GitHub has another commit than the one that was checked.");
+    no
+}
+
+/// The commands that make sense for a job now. The app shows a button for each.
+pub fn commands(stage: &str, reason: &str, external: bool, watched: bool, auto: bool) -> Vec<&'static str> {
+    match (external, stage) {
+        (true, "watching") => vec!["stop-watch"],
+        (true, "reviewed" | "watched") => vec!["review", "watch"],
+        (true, _) => vec![],
+        (_, "ready") => vec!["start"],
+        (_, "queued") if auto => vec!["start"],
+        (_, "needs-human") => match reason {
+            "input" => vec!["answer"],
+            "pr" if watched => vec!["approve", "rework", "stop-watch"],
+            "pr" => vec!["approve", "rework", "watch"],
+            "review" => vec!["approve", "rework"],
+            _ => vec!["rework"],
+        },
+        _ => vec![],
+    }
+}
+
+/// How far a watch is, for its problems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ci {
+    pub pending: bool,
+    /// `gh` says that there are no checks, for the second time for this commit.
+    pub known: bool,
+    pub mergeable: Option<bool>,
+    pub open: usize,
+    pub for_human: usize,
+    pub on_base: usize,
+    pub draft: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Watch {
+    Fix,
+    Wait,
+    Ready,
+    NeedsYou,
+}
+
+pub fn after_check(ci: &Ci) -> Watch {
+    if ci.open > 0 {
+        Watch::Fix
+    } else if ci.pending || !ci.known || ci.mergeable.is_none() {
+        Watch::Wait
+    } else if ci.for_human + ci.on_base > 0 || ci.draft || ci.mergeable == Some(false) {
+        Watch::NeedsYou
+    } else {
+        Watch::Ready
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Verdict::{Changes, Pass};
+
+    #[test]
+    fn intake() {
+        for (line, auto, tries, next) in [
+            (Some("READY"), false, 1, Next::Plan),
+            (Some("READY"), true, 1, Next::Ready),
+            (None, false, 1, Next::Again),
+            (Some("ready"), false, 1, Next::Again),
+            (Some("READY, but"), true, 1, Next::Again),
+        ] {
+            assert_eq!(after_intake(line, auto, tries), next);
+        }
+        assert!(matches!(after_intake(Some("NEEDS INPUT"), true, 1), Next::Human("input", _)));
+        assert!(matches!(after_intake(None, false, 2), Next::Human("problem", _)));
+    }
+
+    #[test]
+    fn review() {
+        for round in 1..=3 {
+            assert_eq!(after_review([Pass; 3], round), Next::Approve);
+        }
+        for bad in [[Changes, Pass, Pass], [Pass, Changes, Pass], [Pass, Pass, Changes]] {
+            assert_eq!(after_review(bad, 1), Next::Fix);
+            assert_eq!(after_review(bad, 2), Next::Fix);
+            assert!(matches!(after_review(bad, 3), Next::Human("review", _)));
+        }
+        assert_eq!(verdict(Some("VERDICT: PASS")), Some(Pass));
+        assert_eq!(verdict(Some(" VERDICT: PASS")), None);
+        assert_eq!(verdict(Some("VERDICT: PASS with notes")), None);
+    }
+
+    #[test]
+    fn decisions() {
+        let hash = "a".repeat(40);
+        assert_eq!(decision(&format!("APPROVE\nCommit: {hash}\nwhy")), Some(Decision { approve: true, commit: hash.clone() }));
+        assert!(!decision(&format!("ESCALATE\nCommit: {hash}")).unwrap().approve);
+        for bad in ["", "APPROVE", "APPROVE\nCommit: abc", "Approve\nCommit: x", &format!("\nAPPROVE\nCommit: {hash}")] {
+            assert_eq!(decision(bad), None, "{bad}");
+        }
+    }
+
+    fn good() -> Facts {
+        let head = "a".repeat(40);
+        Facts {
+            external: false,
+            user: false,
+            auto: true,
+            verdicts: Some([Pass; 3]),
+            reviewed: true,
+            stuck: false,
+            decision: Some(Decision { approve: true, commit: head.clone() }),
+            outside_author: false,
+            protected: vec![],
+            up_to_date: true,
+            checked: Some(head.clone()),
+            remote_head: Some(head.clone()),
+            head,
+        }
+    }
+
+    /// Each case breaks one rule only, and that alone must stop the merge.
+    #[test]
+    fn every_merge_rule_stops_a_merge() {
+        type Break = fn(&mut Facts);
+        let both: [(&str, Break); 9] = [
+            ("external", |f| f.external = true),
+            ("no round", |f| f.verdicts = None),
+            ("changes", |f| f.verdicts = Some([Pass, Pass, Changes])),
+            ("not reviewed", |f| f.reviewed = false),
+            ("behind", |f| f.up_to_date = false),
+            ("not checked", |f| f.checked = None),
+            ("checked another", |f| f.checked = Some("b".repeat(40))),
+            ("no branch", |f| f.remote_head = None),
+            ("pushed since", |f| f.remote_head = Some("b".repeat(40))),
+        ];
+        let only_auto: [(&str, Break); 6] = [
+            ("merge: ask", |f| f.auto = false),
+            ("escalated", |f| f.decision.as_mut().unwrap().approve = false),
+            ("no decision", |f| f.decision = None),
+            ("stale decision", |f| f.decision.as_mut().unwrap().commit = "b".repeat(40)),
+            ("outside author", |f| f.outside_author = true),
+            ("protected", |f| f.protected = vec!["scripts/x".into()]),
+        ];
+        assert_eq!(may_merge(&good()), Vec::<String>::new());
+        for (name, change) in both.iter().chain(&only_auto) {
+            let mut facts = good();
+            change(&mut facts);
+            assert_eq!(may_merge(&facts).len(), 1, "auto: {name}");
+        }
+        for (name, change) in both {
+            let mut facts = Facts { user: true, auto: false, decision: None, ..good() };
+            assert_eq!(may_merge(&facts), Vec::<String>::new());
+            change(&mut facts);
+            assert_eq!(may_merge(&facts).len(), 1, "user: {name}");
+        }
+        for (_, change) in only_auto {
+            let mut facts = Facts { user: true, ..good() };
+            change(&mut facts);
+            assert!(may_merge(&facts).is_empty(), "the user's approval is enough");
+        }
+    }
+
+    #[test]
+    fn only_the_user_merges_a_stuck_job() {
+        let stuck = Facts { stuck: true, verdicts: Some([Pass, Changes, Pass]), ..good() };
+        assert!(!may_merge(&stuck).is_empty());
+        assert!(may_merge(&Facts { user: true, ..stuck }).is_empty());
+    }
+
+    #[test]
+    fn watch() {
+        let ready = Ci { pending: false, known: true, mergeable: Some(true), open: 0, for_human: 0, on_base: 0, draft: false };
+        for (ci, next) in [
+            (ready, Watch::Ready),
+            (Ci { open: 1, pending: true, ..ready }, Watch::Fix),
+            (Ci { pending: true, ..ready }, Watch::Wait),
+            (Ci { known: false, ..ready }, Watch::Wait),
+            (Ci { mergeable: None, ..ready }, Watch::Wait),
+            (Ci { for_human: 1, ..ready }, Watch::NeedsYou),
+            (Ci { on_base: 1, ..ready }, Watch::NeedsYou),
+            (Ci { draft: true, ..ready }, Watch::NeedsYou),
+            (Ci { mergeable: Some(false), ..ready }, Watch::NeedsYou),
+        ] {
+            assert_eq!(after_check(&ci), next, "{ci:?}");
+        }
+    }
+}

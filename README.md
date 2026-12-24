@@ -8,11 +8,12 @@ A [Claude Code](https://code.claude.com) plugin that takes tickets or descriptio
 - **It asks before it guesses.** Intake reads each job against your code. If it is clear, it goes on. If it needs a decision from you, it asks for your input. 
 - **Multiple agents, each with one role.** They get their context from files (`spec.md`, `build.md`, the reviews).
 - **You decide what merges.** By default every job that changes code stops at a pull request and waits for you, with the option to auto merge low risk changes.
-- **A live dashboard** on your own computer shows every job, its reviews and its files.
+- **A desktop app** shows every job of all your projects, with its reviews and files. Approve, send back, answer and start jobs there, and change the settings.
+- **Its rules are code, not prompts.** A small Rust program owns the board, git, GitHub and the merge rules. It merges only after it has checked every rule.
 
 ## Install
 
-You need Claude Code, `git`, `python3`, `jq`, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and a project whose `origin` is on GitHub.
+You need macOS or Linux, Claude Code, `git`, `curl`, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and a project whose `origin` is on GitHub.
 
 In Claude Code:
 
@@ -30,6 +31,8 @@ Then, in your project:
 
 This looks at your project and writes `.claude/factory.md`: how to set it up, which checks must pass, and what must always go to a human. Read it, correct it, and commit it.
 
+The first command downloads the factory's program from this repo's releases to `~/.cache/software-factory/`. It runs only if its SHA-256 is the one in the plugin.
+
 ## Use
 
 | Command | What it does |
@@ -43,8 +46,37 @@ This looks at your project and writes `.claude/factory.md`: how to set it up, wh
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
 | `/factory:watch <job-id or PR>` | Looks after an open PR until it is ready: a job's, or one that the factory didn't open, `#12` or its link. Add `stop` to end it |
 | `/factory:review <PR>` | Reviews an open PR that the factory didn't open, `#12` or its link, and posts the result on it |
-| `/factory:board` | Shows the jobs and the dashboard link |
+| `/factory:app` | Opens the desktop app, and downloads it the first time |
+| `/factory:connect` | Connects the session to the app, and goes on with the jobs that are under way |
+| `/factory:board` | Shows the unfinished jobs, the backlog and the watches |
 | `/factory:init` | Writes or reviews `.claude/factory.md` |
+
+## The app
+
+`/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
+
+- **Buttons:** Approve, Rework, Answer, Start, Watch and Review do the same as the commands. New job, Start next and Outside PR do the same as `/factory:run`, `/factory:next`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
+- **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it.
+- **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
+- **It opens no port, and loads nothing from the network.** Links open in your browser.
+- **It is optional.** Every command works without it. On Linux it needs WebKitGTK, such as `sudo apt install libwebkit2gtk-4.1-0`.
+
+## What stops a merge
+
+The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, and no protected path changed. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
+
+List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github/**` are always protected:
+
+```md
+## Protected paths
+
+- migrations/**
+- src/payments/**
+```
+
+- **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command.
+- **Hooks also run in your other projects,** where they do nothing. In a project with a factory, they stop changes to the factory's own files, force-pushes to its branches, and `gh pr merge` for its PRs.
+- **This isn't a wall.** Agents run commands as you, so one that is out to get around the program could. For a real wall, turn on [branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) for your base branch.
 
 ## Tickets
 
@@ -89,7 +121,7 @@ claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 
 ## Watching a PR
 
-A PR that waits for you can fail its checks, get conflicts or collect comments. `/factory:watch <job-id>` looks after it until it is merged, closed or ready, and then shows a summary. The dashboard marks a watched PR and shows until when, or that the watch is paused because its session closed.
+A PR that waits for you can fail its checks, get conflicts or collect comments. `/factory:watch <job-id>` looks after it until it is merged, closed or ready, and then shows a summary. The app marks a watched PR and shows until when, or that the watch is paused because its session closed.
 
 - **It fixes** failed checks, merge conflicts and review comments that ask for a clear change. It retries a flaky check once, runs your checks before each push, and replies to comments.
 - **It leaves to you** design questions, unclear comments, failures that are also on your base branch, and changes to CI, deployment, secrets or dependencies that weren't planned. After 2 failed attempts at the same fix, it stops and asks.
@@ -109,7 +141,7 @@ Before you use it, know that:
 
 ### A PR from outside the factory
 
-`/factory:watch <PR>` does the same for an open PR in this project's repo that the factory didn't open: yours, a teammate's, or one from a fork. Give its number or its link. The PR shows under "In review" on the dashboard, then under "Done", also if something is left for you: its note and the summary say what.
+`/factory:watch <PR>` does the same for an open PR in this project's repo that the factory didn't open: yours, a teammate's, or one from a fork. Give its number or its link. The PR shows under "In review" in the app, then under "Done", also if something is left for you: its note and the summary say what.
 
 - **It never merges, approves or closes such a PR,** also with `merge: auto`.
 - **It pushes fixes to the PR's own branch.** On a fork, that works only if its author allows edits by maintainers. If you can't push there, or the branch is protected, it doesn't start.
@@ -127,7 +159,7 @@ The rest above applies here too, except for merging, `/factory:approve` and `/fa
 `/factory:review <PR>` has the three reviewers look at an open PR that the factory didn't open: yours, a teammate's, or one from a fork. Give its number or its link. It must be in this project's repo.
 
 - **It only reports.** It never fixes, pushes, approves, requests changes or merges. To have the PR fixed too, [watch it](#a-pr-from-outside-the-factory).
-- **You get the result** in the session, on the dashboard (under "In review" while it runs, then under "Done"), and as one comment on the PR.
+- **You get the result** in the session, in the app (under "In review" while it runs, then under "Done"), and as one comment on the PR.
 - **It starts only when you type the command.** Run it again after new commits. Each run posts a new comment and leaves the older ones.
 
 Before you use it, know that:
@@ -165,22 +197,29 @@ In your project:
 | Path | What | In git? |
 |---|---|---|
 | `.claude/factory.md` | Settings, models, checks and rules | Yes, commit it |
-| `.factory/` | Board, backlog, specs and reviews | No, excluded locally |
+| `.factory/` | Board, backlog, specs, reviews, and a log of each job | No, excluded locally |
 | `.claude/worktrees/` | A working copy for each job | No, excluded locally |
 
-In this repo, `reference/orchestrator.md` is the core that every command but `/factory:init` reads first. Next to it, `loop.md`, `tickets.md`, `review-pr.md` and `watch-pr.md` have the parts that only some commands need. `agents/` has the seven agents, `skills/` has the commands, `scripts/start.sh` prepares a project and starts its dashboard, and `scripts/board.sh` makes every change to the board.
+The list of your projects is in `~/.software-factory/`.
 
-The dashboard is a small local web server that only your computer can reach. It shows the project's folder name in its header and browser tab, so you can tell several projects apart. It keeps running after you close Claude Code. To stop it, run `kill $(cat .factory/server.pid)` in the project.
+In this repo, `core/` has the Rust program and the app, `reference/orchestrator.md` tells the session how to do what the program says, `agents/` has the seven agents, `skills/` has the commands, `hooks/` has the hooks, and `scripts/factory` downloads and starts the program.
 
 ## Develop
 
 ```sh
 git clone https://github.com/pedrompeixoto/software-factory
+cd software-factory/core && cargo build --release && cargo build --release -p factory-app && cargo test && cd ../..
 claude --plugin-dir ./software-factory
 claude plugin validate ./software-factory --strict
 ```
 
-To release, raise `version` in `.claude-plugin/plugin.json` and push. Without a new version, installed copies don't update.
+A checkout with a build uses that one, and downloads nothing.
+
+To release:
+
+1. If `core/` changed, raise `version` in `core/Cargo.toml`, and push a tag such as `core-v0.1.0`. CI builds the programs and publishes them as a release.
+2. Replace `scripts/core.lock` with the lines in that release's notes.
+3. Raise `version` in `.claude-plugin/plugin.json` and merge to `main`. Without a new version, installed copies don't update.
 
 ## License
 

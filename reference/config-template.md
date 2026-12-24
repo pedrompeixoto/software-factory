@@ -69,6 +69,10 @@ Files to copy from the main checkout, because git ignores them:
 
 <!-- What reviewers should look for here, beyond the usual: UI / UX, security, code. -->
 
+## Protected paths
+
+<!-- Files that never merge without a human here, one glob per line, such as `- migrations/**`. The factory checks these by itself. `.claude/**` and `.github/**` are always protected. -->
+
 ## Always ask a human
 
-<!-- Paths and kinds of change that must never merge by themselves here, on top of the approver's own list. -->
+<!-- Kinds of change that must never merge by themselves here and that a path can't tell, on top of the approver's own list. The approver judges these. -->
