@@ -13,7 +13,7 @@ A [Claude Code](https://code.claude.com) plugin that takes tickets or descriptio
 
 ## Install
 
-You need macOS or Linux, Claude Code, `git`, `curl`, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and a project whose `origin` is on GitHub.
+You need a Mac with Apple silicon or Linux, Claude Code, `git`, `curl`, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and a project whose `origin` is on GitHub.
 
 In Claude Code:
 

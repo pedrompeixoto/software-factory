@@ -8,6 +8,10 @@ What changed for users in each version. The release workflow copies a version's 
 
 - **One version number:** the program and the desktop app now have the plugin's version, and a release has one tag, such as `v0.6.1`.
 
+### Removed
+
+- **Intel Macs** are no longer supported: a Mac needs Apple silicon. (#44)
+
 ## 0.6.0: A Rust core and a desktop app (2026-12-24)
 
 The factory's rules are now code instead of prompts, and the dashboard is a desktop app. (#42)
