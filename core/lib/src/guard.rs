@@ -106,8 +106,17 @@ fn merge(project: &Project, words: &[&str]) -> Option<String> {
     if job["external"] == true {
         return Some("This PR is on the factory's board, and the factory never merges a PR that it didn't open. The user can merge it themselves.".into());
     }
+    if job["stage"] == "stopped" {
+        return Some(format!("The user stopped the factory's job {id}, so the factory doesn't merge this PR any more. The user can merge it on GitHub themselves."));
+    }
     let can = rules::commands(text(job, "stage"), text(job, "reason"), false, false, false).contains(&"approve");
-    let how = if can { format!("The user can type /factory:approve {id}, or click Approve in the app.") } else { "It isn't ready yet.".into() };
+    let how = if job["stage"] == "paused" {
+        format!("The user paused that job. They can go on with /factory:resume {id}, or click Resume in the app.")
+    } else if can {
+        format!("The user can type /factory:approve {id}, or click Approve in the app.")
+    } else {
+        "It isn't ready yet.".into()
+    };
     Some(format!("This PR belongs to the factory's job {id}, and only `factory` merges it, after it checked every rule. {how}"))
 }
 
@@ -124,7 +133,9 @@ mod tests {
             &json!({ "jobs": [
             { "id": "a", "stage": "needs-human", "reason": "pr", "branch": "factory/a", "pr": "https://github.com/x/y/pull/12" },
             { "id": "pr-13", "stage": "watched", "external": true, "pr": "https://github.com/x/y/pull/13" },
-            { "id": "c", "stage": "merged", "pr": "https://github.com/x/y/pull/14" }
+            { "id": "c", "stage": "merged", "pr": "https://github.com/x/y/pull/14" },
+            { "id": "d", "stage": "paused", "branch": "factory/d", "pr": "https://github.com/x/y/pull/15" },
+            { "id": "e", "stage": "stopped", "branch": "factory/e", "pr": "https://github.com/x/y/pull/16" }
         ] }),
         )
         .unwrap();
@@ -168,6 +179,11 @@ mod tests {
         ] {
             assert_eq!(shell(&p, good), None, "{good}");
         }
+        let paused = shell(&p, "gh pr merge 15").unwrap();
+        assert!(paused.contains("/factory:resume d") && !paused.contains("approve"), "{paused}");
+        let stopped = shell(&p, "gh pr merge 16").unwrap();
+        assert!(stopped.contains("stopped the factory's job e") && stopped.contains("merge it on GitHub themselves"), "{stopped}");
+        assert!(!stopped.contains("/factory:"), "{stopped}");
         assert!(file("/r/.factory/board.json").is_some());
         assert!(file("/r/.factory/inbox/a.md").is_none());
         assert!(file("/r/src/board.json").is_none());

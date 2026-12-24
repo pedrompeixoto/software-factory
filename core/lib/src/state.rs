@@ -28,7 +28,8 @@ pub fn print(p: &Project) -> String {
         _ if !there => out += "Missing: there is no .factory/board.json.\n",
         Err(why) => out += &format!("Could not read .factory/board.json: {why}\n"),
         Ok(all) => {
-            let lines: Vec<String> = board::jobs(all).iter().filter(|j| !["merged", "reviewed", "watched"].contains(&text(j, "stage"))).map(job_line).collect();
+            let lines: Vec<String> =
+                board::jobs(all).iter().filter(|j| !["merged", "reviewed", "watched", "stopped"].contains(&text(j, "stage"))).map(job_line).collect();
             out += &list(&lines);
         }
     }
