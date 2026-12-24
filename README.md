@@ -58,6 +58,7 @@ The first command downloads the factory's program from this repo's releases to `
 - **Buttons:** Approve, Rework, Answer, Start, Watch and Review do the same as the commands. New job, Start next and Outside PR do the same as `/factory:run`, `/factory:next`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it.
 - **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
+- **A job's details** show its files, and under Agents the agent and the Claude model of each step. The model comes from Claude Code's own transcripts on this computer. If it can't be read there, only the agent shows.
 - **It opens no port, and loads nothing from the network.** Links open in your browser.
 - **It is optional.** Every command works without it. On Linux it needs WebKitGTK, such as `sudo apt install libwebkit2gtk-4.1-0`.
 
@@ -187,7 +188,7 @@ Each agent has a default model. To save cost or get a stronger review, choose ot
 | `review-ui-ux`, `review-security`, `review-code` | `sonnet` |
 
 - **Values** are `default`, `opus`, `sonnet`, `haiku` and `fable`. An agent that you leave out, or set to `default`, uses the model in the table. Full model ids don't work here, so `intake: opus` may run another Opus version than the pinned one.
-- **A change applies from the next factory command.** `/tasks` shows the model that a running agent uses.
+- **A change applies from the next factory command.** `/tasks` shows the model that a running agent uses. The app shows it too, also after the job is done.
 - **A weaker model for `approver` or `review-security` weakens a safety check**, above all with `merge: auto`.
 
 ## Files
@@ -197,7 +198,7 @@ In your project:
 | Path | What | In git? |
 |---|---|---|
 | `.claude/factory.md` | Settings, models, checks and rules | Yes, commit it |
-| `.factory/` | Board, backlog, specs, reviews, and a log of each job | No, excluded locally |
+| `.factory/` | Board, backlog, specs, reviews, and for each job a log and the agents and models that ran | No, excluded locally |
 | `.claude/worktrees/` | A working copy for each job | No, excluded locally |
 
 The list of your projects is in `~/.software-factory/`.

@@ -3,14 +3,17 @@
 //!
 //! How far a job is stands in `run.json`: `step`, the agents that were started for it and in which session, and the
 //! commits that were reviewed and checked. Calling `next` twice gives the same actions, until a result comes in.
+//!
+//! `agents.json` keeps the agent and the model of each step, also after the merge. It is only for people to read, and
+//! nothing here depends on it.
 
 use crate::board::{self, ACTIVE, text};
 use crate::config::Config;
 use crate::project::{self, Lock, Project};
 use crate::rules::{self, Facts, Next, Verdict};
 use crate::text::{clean, public, section, shown};
-use crate::{Result, fail, git, github, review, tickets, time, watch};
-use serde_json::{Value, json};
+use crate::{Result, fail, git, github, models, review, tickets, time, watch};
+use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
 pub struct Engine {
@@ -78,6 +81,31 @@ impl Engine {
         self.project.save_run(id, &run)
     }
 
+    /// Changes `agents.json` of a job. It is only information, so a broken file starts over, and nothing fails.
+    fn note_agents(&self, id: &str, change: impl FnOnce(&mut Map<String, Value>)) {
+        let before = self.project.read(id, "agents.json").and_then(|t| models::entries(&t)).unwrap_or_default();
+        let mut all = before.clone();
+        change(&mut all);
+        if all != before {
+            let _ = project::write_json(&self.project.job(id).join("agents.json"), &Value::Object(all));
+        }
+    }
+
+    /// The key of a step in `agents.json`, and its agent. Other steps have none.
+    fn agent_of(&self, id: &str, step: &str) -> Option<(String, &'static str)> {
+        let agent = match step {
+            "intake" => "intake",
+            "plan" => "planner",
+            "build" | "fix" => return Some(("build".into(), "builder")),
+            "approve" => "approver",
+            _ => {
+                let (agent, _, _) = REVIEW_STEPS.iter().find(|(s, _, _)| *s == step)?;
+                return Some((format!("round-{}/{step}", self.round(id).ok()?), agent));
+            }
+        };
+        Some((step.into(), agent))
+    }
+
     pub fn tell(&mut self, id: &str, text: impl Into<String>) {
         self.once.push(json!({ "do": "tell", "job": id, "text": text.into() }));
     }
@@ -119,6 +147,7 @@ impl Engine {
             if step == "review" || step == "x-start" {
                 let round = self.round(id)?;
                 self.project.log(id, json!({ "round": round }))?;
+                self.note_agents(id, |all| all.retain(|key, _| key != "approve" && round_of(key).is_none_or(|n| n < round)));
             }
         }
         Ok(())
@@ -303,6 +332,10 @@ impl Engine {
             })?;
             if builder {
                 self.project.change("set", id, "", &[("builder", agent)])?;
+            }
+            if let Some((key, name)) = self.agent_of(id, step) {
+                let entry = json!({ "agent": name, "id": agent, "session": self.session, "model": null });
+                self.note_agents(id, |all| drop(all.insert(key, entry)));
             }
         }
         Ok(())
@@ -608,6 +641,9 @@ impl Engine {
     /// Takes in the result of a step. For an agent, its file is what counts.
     pub fn done(&mut self, id: &str, step: &str, result: &str) -> Result<()> {
         let job = self.job(id)?;
+        // Before the step's result changes the job: a new round or a merge would lose what this step was.
+        let key = self.agent_of(id, step).map(|(key, _)| key);
+        self.note_agents(id, |all| models::fill(all, key.as_deref()));
         if watch::is_step(step) {
             return watch::done(self, id, step, result);
         }
@@ -1112,6 +1148,11 @@ fn keep_builder(run: &mut Value) {
     if let Some(agents) = run["agents"].as_object_mut() {
         agents.retain(|name, _| name == "builder");
     }
+}
+
+/// The round of a key in `agents.json`, such as `round-1/review-code`.
+fn round_of(key: &str) -> Option<usize> {
+    key.strip_prefix("round-")?.split('/').next()?.parse().ok()
 }
 
 /// The paths under `## Files` in a spec.

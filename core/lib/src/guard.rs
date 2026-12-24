@@ -8,7 +8,7 @@ use crate::rules;
 use serde_json::{Value, json};
 use std::path::Path;
 
-const OURS: [&str; 8] = ["board.json", "run.json", "watch.json", "person.json", "requests.json", "session.json", "log.jsonl", "projects.json"];
+const OURS: [&str; 9] = ["board.json", "run.json", "agents.json", "watch.json", "person.json", "requests.json", "session.json", "log.jsonl", "projects.json"];
 
 /// Handles one event. The answer is what the hook prints, if anything.
 pub fn hook(input: &str) -> Option<String> {
@@ -142,6 +142,7 @@ mod tests {
             "echo '[]' | tee .factory/requests.json",
             "sed -i '' s/a/b/ .factory/jobs/a/run.json",
             "cp x .factory/board.json",
+            "echo {} > .factory/jobs/a/agents.json",
             "git push --force origin factory/a",
             "git push origin +HEAD:refs/heads/factory/a",
             "git push --force-with-lease origin factory/a",
