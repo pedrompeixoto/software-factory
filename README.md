@@ -55,7 +55,7 @@ The first command downloads the factory's program from this repo's releases to `
 
 `/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
 
-- **Buttons:** Approve, Rework, Answer, Start, Watch and Review do the same as the commands. New job, Start next and Outside PR do the same as `/factory:run`, `/factory:next`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
+- **Buttons:** Approve, Rework, Answer, Start, Watch and Review do the same as the commands. New job, Start next, Get tickets and Outside PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it.
 - **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
 - **It opens no port, and loads nothing from the network.** Links open in your browser.

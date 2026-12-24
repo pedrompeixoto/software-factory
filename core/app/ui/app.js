@@ -281,7 +281,7 @@ async function poll() {
     await loadProjects()
     const from = root
     $('empty').textContent = root ? 'No jobs yet. Start one with New job.' : 'No projects yet. Type /factory:init in Claude Code to add one.'
-    for (const id of ['new', 'next', 'pr', 'settings']) $(id).disabled = !root
+    for (const id of ['new', 'next', 'intake', 'pr', 'settings']) $(id).disabled = !root
     if (!root) {
       $('board').replaceChildren()
       $('empty').hidden = false
@@ -395,6 +395,11 @@ $('new').onclick = () => ask({
 $('next').onclick = () => ask({
   title: 'Start the next job?', ok: 'Start', body: [el('div', { textContent: 'It takes the first open line of .factory/backlog.md, after it looked for new tickets.' })],
   send: () => inProject('act', { command: 'next', target: '', words: '' }),
+})
+
+$('intake').onclick = () => ask({
+  title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it.' })],
+  send: () => inProject('act', { command: 'intake', target: '', words: '' }),
 })
 
 $('pr').onclick = () => ask({

@@ -108,6 +108,12 @@ fn act(root: &str, command: &str, target: &str, words: &str) -> Result<()> {
     let mut target = target.trim().to_string();
     match command {
         "next" => {}
+        "intake" => {
+            if p.config()?.get("source") == "none" {
+                return fail("No ticket tool is set yet. Choose a source under Tickets in Settings first.");
+            }
+            return ask(&p, command, "", "");
+        }
         "run" if target.is_empty() || words.trim().is_empty() => return fail("A job needs a title and a description."),
         "run" => {}
         "review-pr" | "watch-pr" => {
@@ -258,6 +264,16 @@ mod tests {
         assert!(act(name, "review-pr", "https://github.com/other/x/pull/1", "").is_err());
         act(name, "watch-pr", "#9", "").unwrap();
         assert!(project::take_proof(&p, "watch", "9").unwrap());
+
+        let asked = || project::requests(&p).unwrap().into_iter().filter(|r| r["command"] == "intake").collect::<Vec<_>>();
+        assert!(act(name, "intake", "", "").unwrap_err().contains("No ticket tool"));
+        assert!(asked().is_empty());
+        std::fs::write(p.config_path(), format!("{text}\n## Tickets\n\n- source: github\n- intake: off\n")).unwrap();
+        act(name, "intake", "x", "y").unwrap();
+        act(name, "intake", "", "").unwrap();
+        assert_eq!(asked().len(), 1, "a second click does nothing");
+        assert_eq!((&asked()[0]["target"], &asked()[0]["text"]), (&json!(""), &json!("")));
+        std::fs::write(p.config_path(), text).unwrap();
 
         p.save("a", "spec.md", "Hi").unwrap();
         assert_eq!(files(name, "a").unwrap(), json!({ "spec.md": "Hi", "log.jsonl": p.read("a", "log.jsonl") }));

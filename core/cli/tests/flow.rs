@@ -452,6 +452,45 @@ fn the_app_sends_requests() {
     assert!(w.run("next").to_string().contains("No job has the id nope"));
 }
 
+#[test]
+fn the_app_asks_for_new_tickets() {
+    let w = World::new(&(CONFIG.to_string() + "\n## Tickets\n\n- source: github\n- label: go\n"));
+    let p = factory_core::project::Project { root: w.dir.join("app") };
+    w.run("next");
+    w.fake("issues", r#"[{"number":3,"title":"Fix it","url":"https://github.com/acme/app/issues/3"}]"#);
+    w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"url":"https://github.com/acme/app/issues/3","title":"Fix it"}"#);
+    w.fake("issue-api", r#"{"title":"Fix it","author_association":"OWNER","body":"Please."}"#);
+    factory_core::project::request(&p, "intake", "", "").unwrap();
+    assert_eq!(w.todo(), ["spawn intake"]);
+    assert_eq!(factory_core::project::requests(&p).unwrap().len(), 0);
+    w.intake("fix-it");
+    assert_eq!(w.stage("fix-it"), "ready");
+    assert_eq!(w.todo(), ["idle"], "it waits for the user");
+
+    let before = fs::read_to_string(w.file("board.json")).unwrap();
+    factory_core::project::request(&p, "intake", "", "").unwrap();
+    let next = w.run("next");
+    assert_eq!(short(&next), ["idle"]);
+    assert!(next.to_string().contains("No new tickets."), "{next}");
+    assert_eq!(fs::read_to_string(w.file("board.json")).unwrap(), before);
+}
+
+#[test]
+fn a_list_of_tickets_names_the_command_to_run_next() {
+    let w = World::new(&(CONFIG.to_string() + "\n## Tickets\n\n- source: linear\n- label: go\n"));
+    let p = factory_core::project::Project { root: w.dir.join("app") };
+    w.run("next");
+    let text = |next: Value| next["actions"].as_array().unwrap().iter().find(|a| a["do"] == "list-tickets").unwrap()["text"].to_string();
+    factory_core::project::request(&p, "next", "", "").unwrap();
+    assert!(text(w.run("next")).contains("`factory take 1`"));
+    assert!(text(w.run("take 3")).contains("`factory take 3`"));
+    factory_core::project::request(&p, "intake", "", "").unwrap();
+    assert!(text(w.run("next")).contains("`factory intake`"));
+    w.write("inbox/tickets.json", r#"[{"id":"ABC-1","url":"https://linear.app/x/issue/ABC-1","title":"Fix it"}]"#);
+    assert_eq!(short(&w.run("intake")), ["read-ticket"]);
+    assert_eq!(w.job("fix-it")["ticket"]["id"], "ABC-1");
+}
+
 fn comment(id: u32, role: &str, body: &str) -> String {
     format!(
         r#"[{{"id":{id},"body":"{body}","updated_at":"2026-01-01T00:00:00Z","user":{{"login":"ann","type":"User"}},"author_association":"{role}","html_url":"https://github.com/acme/app/pull/7#issuecomment-{id}"}}]"#

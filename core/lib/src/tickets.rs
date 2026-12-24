@@ -55,8 +55,9 @@ fn number(e: &Engine, id: &str) -> Result<u64> {
     number.parse().map_err(|_| format!("{} is no GitHub issue.", shown(id)))
 }
 
-/// Adds new tickets to the end of the backlog. Returns how many, or an action if the session has to read them.
-pub fn fill(e: &mut Engine) -> Result<Option<usize>> {
+/// Adds new tickets to the end of the backlog. Returns how many, or nothing if the session has to read them first, and then
+/// run `command`.
+pub fn fill(e: &mut Engine, command: &str) -> Result<Option<usize>> {
     let source = e.config.get("source").to_string();
     let label = e.config.get("label").to_string();
     let found: Vec<(String, String, String)> = match source.as_str() {
@@ -74,7 +75,7 @@ pub fn fill(e: &mut Engine) -> Result<Option<usize>> {
                 e.once.push(json!({
                     "do": "list-tickets", "source": source, "project": e.config.get("project"), "label": label,
                     "file": e.project.path("inbox/tickets.json").display().to_string(),
-                    "text": "List the open tickets that nobody has started and that have this label, most urgent first, then oldest first. Write them to the file as JSON: [{\"id\", \"url\", \"title\"}]. Then run the same factory command again."
+                    "text": format!("List the open tickets that nobody has started and that have this label, most urgent first, then oldest first. Write them to the file as JSON: [{{\"id\", \"url\", \"title\"}}]. Then run `{command}`.")
                 }));
                 return Ok(None);
             };
@@ -136,7 +137,7 @@ pub fn intake(e: &mut Engine) -> Result<()> {
     if e.config.get("source") == "none" {
         return fail("`## Tickets` in .claude/factory.md must name a tool first.");
     }
-    let Some(_) = fill(e)? else { return Ok(()) };
+    let Some(_) = fill(e, "factory intake")? else { return Ok(()) };
     let mut new = 0;
     for line in unchecked(&e.project.backlog()) {
         let Some(ticket) = of_line(&line) else { continue };
@@ -156,9 +157,14 @@ pub fn intake(e: &mut Engine) -> Result<()> {
         add_job(e, ticket, Some(&line), true)?;
         new += 1;
     }
-    if new > 0 {
-        e.tell("", format!("Took in {new} new {}.", if new == 1 { "ticket" } else { "tickets" }));
-    }
+    e.tell(
+        "",
+        match new {
+            0 => "No new tickets.".into(),
+            1 => "Took in 1 new ticket.".into(),
+            _ => format!("Took in {new} new tickets."),
+        },
+    );
     Ok(())
 }
 
@@ -169,7 +175,7 @@ fn job_of(e: &Engine, ticket: &str) -> Result<Option<Value>> {
 
 /// `/factory:next`: starts the first lines of the backlog that wait.
 pub fn take(e: &mut Engine, count: usize) -> Result<()> {
-    match fill(e) {
+    match fill(e, &format!("factory take {count}")) {
         Ok(None) => return Ok(()),
         Ok(Some(0)) => {}
         Ok(Some(n)) => e.tell("", format!("Added {n} new tickets to the backlog.")),
