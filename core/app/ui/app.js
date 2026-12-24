@@ -1,15 +1,16 @@
 const STAGES = [
   ['queued', 'Queued'], ['intake', 'Intake'], ['ready', 'Ready'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
   ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'], ['reviewed', 'Reviewed'],
-  ['watching', 'Watching'], ['watched', 'Watched'],
+  ['watching', 'Watching'], ['watched', 'Watched'], ['paused', 'Paused'], ['stopped', 'Stopped'],
 ]
 const ACTIVE = ['intake', 'planning', 'building', 'reviewing', 'approving'] // one for each of STEPS
 const GROUPS = [
-  ['Needs you', ['needs-human']], ['Intake', ['intake']], ['Up next', ['queued', 'ready']],
+  ['Needs you', ['needs-human']], ['Intake', ['intake']], ['Up next', ['queued', 'ready', 'paused']],
   ['In progress', ['planning', 'building']], ['In review', ['reviewing', 'approving', 'watching']],
-  ['Done', ['merged', 'reviewed', 'watched']],
+  ['Done', ['merged', 'reviewed', 'watched', 'stopped']],
 ]
 const REVIEW_OVER = ['reviewed', 'watching', 'watched'] // only for PRs that the factory didn't open
+const HALTED = ['paused', 'stopped'] // nothing runs, and the board doesn't say how far they were
 const STEPS = ['Intake', 'Plan', 'Build', 'Review', 'Approve']
 const RECENT = 5 // done jobs to show before "older"
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
@@ -210,8 +211,9 @@ function latestRound(job) {
   const round = job.rounds?.at(-1)
   if (!round) return null
   return el('div', { className: 'round' }, el('span', { textContent: `Round ${job.rounds.length}` }), ...REVIEWERS.map(([key, name]) => {
-    const state = ['pass', 'changes', 'running'].includes(round[key]) ? round[key] : 'waiting'
-    const text = `${name}: ${state === 'waiting' && REVIEW_OVER.includes(job.stage) ? 'no verdict' : state}`
+    const known = HALTED.includes(job.stage) ? ['pass', 'changes'] : ['pass', 'changes', 'running']
+    const state = known.includes(round[key]) ? round[key] : 'waiting'
+    const text = `${name}: ${state === 'waiting' && [...REVIEW_OVER, ...HALTED].includes(job.stage) ? 'no verdict' : state}`
     const mark = el('span', { className: `icon ${state}`, textContent: MARKS[state] })
     return image(el('span', { className: 'review', title: text }, mark, name), text)
   }))
@@ -230,15 +232,17 @@ function card(job) {
     return node
   }
   node.append(el('div', { className: 'meta' }, tags(job), age(job)))
-  if (!job.external) node.append(progressBar(job)) // the steps don't apply to a PR that is only reviewed or watched
+  // The steps don't apply to a PR that is only reviewed or watched
+  if (!job.external && !HALTED.includes(job.stage)) node.append(progressBar(job))
   node.append(latestRound(job) ?? '')
   if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'sub', textContent: `Waits for ${job.waitsFor}` }))
   if (job.stage === 'needs-human') {
     node.append(el('div', { className: 'why' }, el('b', { textContent: REASONS[job.reason] ?? 'Needs you' }), job.note))
   }
-  if (REVIEW_OVER.includes(job.stage) && job.note) node.append(el('div', { className: 'sub', textContent: job.note }))
+  if ([...REVIEW_OVER, ...HALTED].includes(job.stage) && job.note) node.append(el('div', { className: 'sub', textContent: job.note }))
   node.append(links(job, true) ?? '')
-  if (ON_CARD.includes(job.stage)) node.append(el('div', { className: 'actions' }, ...buttons(job)))
+  const actions = ON_CARD.includes(job.stage) ? buttons(job, IN_PANEL) : []
+  if (actions.length) node.append(el('div', { className: 'actions' }, ...actions))
   return node
 }
 
@@ -318,7 +322,8 @@ async function poll() {
 
 // ---- What the user can do --------------------------------------------------
 
-const ON_CARD = ['needs-human', 'ready', 'queued', 'watching']
+const ON_CARD = ['needs-human', 'ready', 'queued', 'watching', 'paused']
+const IN_PANEL = ['pause', 'stop'] // only there, to keep the cards calm
 const DO = {
   approve: { name: 'Approve', main: true, title: 'Merge this job?', ok: 'Approve and merge', text: 'The factory merges the base branch in, runs the checks again, and then merges the PR.' },
   answer: { name: 'Answer', main: true, title: 'Answer the questions', ok: 'Send', words: 'Your answer', questions: true },
@@ -326,15 +331,18 @@ const DO = {
   start: { name: 'Start', main: true, title: 'Start this job?', ok: 'Start', text: 'It is planned, built and reviewed.' },
   watch: { name: 'Watch', title: 'Watch this PR?', ok: 'Watch', text: 'For 2 hours, the factory fixes failed checks, conflicts and clear comments, pushes the fixes, and replies from your account.' },
   'stop-watch': { name: 'Stop watching', title: 'Stop watching this PR?', ok: 'Stop watching', text: 'A fix that isn’t pushed yet is kept in a branch.' },
+  pause: { name: 'Pause', title: 'Pause this job?', ok: 'Pause', text: 'Its agents are stopped now. Its work so far stays, and you can resume it later.' },
+  resume: { name: 'Resume', main: true, title: 'Resume this job?', ok: 'Resume', text: 'It goes on from where it was, when a slot is free. A step that was cut off runs again.' },
+  stop: { name: 'Stop', title: 'Stop this job for good?', ok: 'Stop for good', text: 'This is final: the job can’t be resumed. Its worktree, branch, PR and ticket stay as they are.' },
   review: { name: 'Review again', title: 'Review this PR?', ok: 'Review', text: 'This may run its code on this computer. The result is posted on the PR from your account.' },
 }
 
-/** The buttons for a job, or that something was sent already. */
-function buttons(job) {
+/** The buttons for a job, without those in `skip`, or that something was sent already. */
+function buttons(job, skip = []) {
   const number = job.pr?.split('/').at(-1)
   const sent = requests.find((r) => r.target === job.id || job.external && r.target === number)
   if (sent) return [el('span', { className: 'sent', textContent: `${DO[sent.command]?.name ?? 'Request'} sent` })]
-  return (job.commands ?? []).filter((c) => DO[c]).map((command) => {
+  return (job.commands ?? []).filter((c) => DO[c] && !skip.includes(c)).map((command) => {
     const b = el('button', { type: 'button', className: `btn${DO[command].main ? ' main' : ''}`, textContent: DO[command].name, onclick: () => askFor(job, command) })
     b.dataset.key = `do-${command}`
     b.dataset.job = job.id

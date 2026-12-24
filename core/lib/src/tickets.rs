@@ -140,7 +140,7 @@ pub fn intake(e: &mut Engine) -> Result<()> {
     let mut new = 0;
     for line in unchecked(&e.project.backlog()) {
         let Some(ticket) = of_line(&line) else { continue };
-        if job_of(e, &ticket.0)?.is_some() {
+        if job_of(e, &ticket.0, true)?.is_some() {
             continue;
         }
         if e.config.get("source") == "github" {
@@ -162,9 +162,11 @@ pub fn intake(e: &mut Engine) -> Result<()> {
     Ok(())
 }
 
-fn job_of(e: &Engine, ticket: &str) -> Result<Option<Value>> {
+/// The job of a ticket. A job that the user stopped counts only with `stopped`.
+fn job_of(e: &Engine, ticket: &str, stopped: bool) -> Result<Option<Value>> {
     let all = e.project.board()?;
-    Ok(board::jobs(&all).iter().find(|j| text(&j["ticket"], "id").eq_ignore_ascii_case(ticket)).cloned())
+    let mut jobs = board::jobs(&all).iter().filter(|j| stopped || j["stage"] != "stopped");
+    Ok(jobs.find(|j| text(&j["ticket"], "id").eq_ignore_ascii_case(ticket)).cloned())
 }
 
 /// `/factory:next`: starts the first lines of the backlog that wait.
@@ -254,7 +256,8 @@ pub fn add(e: &mut Engine, ticket: &str, words: &str) -> Result<()> {
             (text(&t, "id").to_string(), text(&t, "url").to_string(), text(&t, "title").to_string())
         }
     };
-    if let Some(old) = job_of(e, &found.0)? {
+    // The user asks for this ticket again, so a job of it that they stopped doesn't count.
+    if let Some(old) = job_of(e, &found.0, false)? {
         let id = text(&old, "id").to_string();
         if old["auto"] != true || !["queued", "intake", "ready"].contains(&text(&old, "stage")) {
             return fail(format!("That ticket already has the job {id}, in {}.", text(&old, "stage")));

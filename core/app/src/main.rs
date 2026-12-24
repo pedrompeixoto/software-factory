@@ -247,7 +247,7 @@ mod tests {
         p.change("add", "a", "", &[("title", "A"), ("pr", "https://github.com/acme/shop/pull/3")]).unwrap();
         assert!(act(name, "approve", "a", "").is_err(), "it is only queued");
         p.change("stop", "a", "needs-human", &[("reason", "pr")]).unwrap();
-        assert_eq!(load(name).unwrap()["jobs"][0]["commands"], json!(["approve", "rework", "watch"]));
+        assert_eq!(load(name).unwrap()["jobs"][0]["commands"], json!(["approve", "rework", "watch", "pause", "stop"]));
         act(name, "approve", "a", "").unwrap();
         act(name, "approve", "a", "").unwrap();
         assert_eq!(project::requests(&p).unwrap().len(), 1, "a second click does nothing");

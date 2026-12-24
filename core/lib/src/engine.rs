@@ -4,7 +4,7 @@
 //! How far a job is stands in `run.json`: `step`, the agents that were started for it and in which session, and the
 //! commits that were reviewed and checked. Calling `next` twice gives the same actions, until a result comes in.
 
-use crate::board::{self, ACTIVE, text};
+use crate::board::{self, ACTIVE, HALTED, text};
 use crate::config::Config;
 use crate::project::{self, Lock, Project};
 use crate::rules::{self, Facts, Next, Verdict};
@@ -114,14 +114,28 @@ impl Engine {
             }
             return Ok(());
         }
-        if job["stage"] != stage || job["slot"].is_null() {
+        let resumed = self.project.run(id)?["resume"] == true;
+        if resumed && step == "review" && job["stage"] == "queued" && self.round_goes_on(id, &job)? {
+            self.project.change("take", id, "", &[("stage", stage), ("reason", "null"), ("note", "null"), ("waitsFor", "null")])?;
+        } else if job["stage"] != stage || job["slot"].is_null() {
             self.project.change("start", id, stage, &[])?;
             if step == "review" || step == "x-start" {
                 let round = self.round(id)?;
                 self.project.log(id, json!({ "round": round }))?;
             }
         }
+        if resumed {
+            self.edit(id, |run| forget(run, &["resume"]))?;
+        }
         Ok(())
+    }
+
+    /// If a paused review can go on: its last round is open, and the branch still has the commit that it looks at.
+    fn round_goes_on(&self, id: &str, job: &Value) -> Result<bool> {
+        let last = job["rounds"].as_array().and_then(|r| r.last()).and_then(Value::as_object);
+        let open = last.is_some_and(|r| r.values().any(|v| v == "running"));
+        let reviewed = &self.project.run(id)?["reviewed"];
+        Ok(open && git::head(&self.worktree(id)).is_ok_and(|h| *reviewed == h.as_str()))
     }
 
     fn round(&self, id: &str) -> Result<usize> {
@@ -287,11 +301,16 @@ impl Engine {
         if args.is_empty() || !args.len().is_multiple_of(3) {
             return fail("Usage: factory started <job> <step> <agent id> [<job> <step> <agent id> ...]");
         }
+        let mut unwanted = Vec::new();
         for part in args.chunks(3) {
             let (id, step, agent) = (part[0], part[1], part[2]);
-            self.job(id)?;
+            let job = self.job(id)?;
             if agent.is_empty() || !agent.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.@".contains(&b)) {
                 return fail("That is no agent id.");
+            }
+            if HALTED.contains(&text(&job, "stage")) {
+                unwanted.push(format!("{agent}, because {id} is {}", text(&job, "stage")));
+                continue;
             }
             let entry = json!({ "agent": agent, "session": self.session });
             let builder = ["build", "fix"].contains(&step);
@@ -305,7 +324,10 @@ impl Engine {
                 self.project.change("set", id, "", &[("builder", agent)])?;
             }
         }
-        Ok(())
+        if unwanted.is_empty() {
+            return Ok(());
+        }
+        fail(format!("Stop these agents with TaskStop, and don't report them: {}. Any others in this call are noted.", unwanted.join("; ")))
     }
 
     fn schedules(&mut self) -> Result<()> {
@@ -351,7 +373,9 @@ impl Engine {
                 continue;
             }
             let step = self.step(id, job)?.unwrap_or(if job["external"] == true { "x-start" } else { "intake" }.into());
-            if step == "worktree" || self.project.run(id)?["fix"] == "feedback" {
+            let run = self.project.run(id)?;
+            // While a job was paused, another one may have started on the same files.
+            if step == "worktree" || run["fix"] == "feedback" || run["resume"] == true {
                 self.wait_or_go(id, &step)?;
             } else {
                 self.begin(id, &step)?;
@@ -382,6 +406,9 @@ impl Engine {
     fn advance(&mut self, id: &str) -> Result<Vec<Value>> {
         for _ in 0..30 {
             let job = self.job(id)?;
+            if HALTED.contains(&text(&job, "stage")) {
+                return Ok(vec![]);
+            }
             if watch::is_on(self, id)? && !["merge", "checks"].contains(&self.step(id, &job)?.as_deref().unwrap_or("")) {
                 return watch::advance(self, id);
             }
@@ -608,6 +635,11 @@ impl Engine {
     /// Takes in the result of a step. For an agent, its file is what counts.
     pub fn done(&mut self, id: &str, step: &str, result: &str) -> Result<()> {
         let job = self.job(id)?;
+        match text(&job, "stage") {
+            "paused" => return fail(format!("{id} is paused, so this result doesn't count. The user can go on with /factory:resume {id}.")),
+            "stopped" => return fail(format!("{id} is stopped, so this result doesn't count.")),
+            _ => {}
+        }
         if watch::is_step(step) {
             return watch::done(self, id, step, result);
         }
@@ -1037,6 +1069,137 @@ impl Engine {
         self.wait_or_go(id, step)
     }
 
+    /// What pause and stop share: ends the watch, and has the session stop the job's agents.
+    fn halt(&mut self, id: &str) -> Result<()> {
+        if watch::is_on(self, id)? {
+            watch::end(self, id, "stopped", "")?;
+        }
+        let run = self.project.run(id)?;
+        let mut gone = Vec::new();
+        for (step, agent) in run["agents"].as_object().into_iter().flatten() {
+            // `builder` only repeats `build` or `fix`. Only the session that started an agent can stop it.
+            if step != "builder" && agent["session"] == self.session.as_str() {
+                self.once.push(json!({ "do": "stop-agent", "job": id, "to": agent["agent"] }));
+                gone.push(step.as_str());
+            }
+        }
+        self.edit(id, |run| forget(&mut run["agents"], &gone))?;
+        if run["step"] == "checks" && self.worktree(id).exists() {
+            self.tidy(id)?;
+        }
+        Ok(())
+    }
+
+    /// Takes a job out of the loop, and notes in `run.json` how it gets back.
+    pub fn pause(&mut self, id: &str) -> Result<()> {
+        self.need(id, "pause")?;
+        self.halt(id)?;
+        let job = self.job(id)?; // the end of a watch changes its note
+        let stage = text(&job, "stage");
+        let step = self.step(id, &job)?;
+        let merging = matches!(step.as_deref(), Some("merge" | "checks"));
+        let approved = stage == "needs-human" && merging;
+        let old = if approved { json!("You paused it before it was merged, so approve it again.") } else { job["note"].clone() };
+        let note = match old.as_str() {
+            Some(old) if approved => old.to_string(),
+            Some(old) if stage == "needs-human" => format!("You paused it {}. {old}", during(stage)),
+            _ => format!("You paused it {}.", during(stage)),
+        };
+        // First this and then the board, so that a paused job always knows its way back.
+        self.edit(id, |run| {
+            run["paused"] = json!({ "stage": stage, "reason": job["reason"], "note": old });
+            run["step"] = json!(step);
+            if approved {
+                // The branch could change meanwhile, so the approval is used up.
+                run["step"] = Value::Null;
+                run["user"] = json!(false);
+                run["checked"] = Value::Null;
+            } else if ACTIVE.contains(&stage) {
+                run["resume"] = json!(true);
+                if merging {
+                    run["step"] = json!("approve"); // the merge has no stage of its own to come back to
+                }
+            }
+        })?;
+        self.project.change("stop", id, "paused", &[("note", &one_line(&note, "You paused it."))])?;
+        self.tell(id, format!("{} is paused. Go on with /factory:resume {id}.", clean(text(&job, "title"))));
+        Ok(())
+    }
+
+    /// Puts a paused job back to where it was.
+    pub fn resume(&mut self, id: &str) -> Result<()> {
+        let job = self.need(id, "resume")?;
+        let run = self.project.run(id)?;
+        let before = &run["paused"];
+        let note = before["note"].as_str().filter(|n| !n.is_empty()).unwrap_or("null");
+        match text(before, "stage") {
+            "needs-human" => {
+                let reason = before["reason"].as_str().unwrap_or("problem");
+                self.project.change("stop", id, "needs-human", &[("reason", reason), ("note", note)])?;
+            }
+            "ready" => self.project.change("stop", id, "ready", &[("note", note)]).map(drop)?,
+            // Someone set the stage by hand.
+            "" if run["step"].is_null() => {
+                let note = "It was paused by hand, so the factory doesn't know where to go on.";
+                self.project.change("stop", id, "needs-human", &[("reason", "problem"), ("note", note)])?;
+            }
+            "" => {
+                self.edit(id, |run| {
+                    run["resume"] = json!(true);
+                    if run["step"] == "merge" || run["step"] == "checks" {
+                        run["step"] = json!("approve");
+                        run["user"] = json!(false);
+                        run["checked"] = Value::Null;
+                    }
+                })?;
+                self.project.change("stop", id, "queued", &[])?;
+            }
+            _ => self.project.change("stop", id, "queued", &[("note", note)]).map(drop)?,
+        }
+        self.edit(id, |run| forget(run, &["paused"]))?;
+        self.promote()?; // now, so that the user hears if it has to wait
+        let (title, now) = (clean(text(&job, "title")), self.job(id)?);
+        let say = match (text(&now, "stage"), now["waitsFor"].as_str()) {
+            ("needs-human", _) => format!("{title} waits for you again: {}", text(&now, "note")),
+            ("ready", _) => format!("{title} is ready again. Start it with /factory:next, or in the app."),
+            ("queued", Some(other)) => format!("{title} is queued. It goes on when {other} is done, since both change the same files."),
+            ("queued", None) => format!("{title} is queued. It goes on when a slot is free."),
+            _ => format!("{title} goes on."),
+        };
+        self.tell(id, say);
+        Ok(())
+    }
+
+    /// Ends a job for good. Nothing is deleted or closed.
+    pub fn stop(&mut self, id: &str) -> Result<()> {
+        self.need(id, "stop")?;
+        self.halt(id)?;
+        let job = self.job(id)?;
+        self.project.change("stop", id, "stopped", &[("note", &format!("You stopped it {}.", during(text(&job, "stage"))))])?;
+        self.edit(id, |run| {
+            run["step"] = Value::Null;
+            run["user"] = json!(false);
+            forget(run, &["agents", "paused", "resume"]);
+        })?;
+        let mut left = Vec::new();
+        let (dir, branch) = (self.worktree(id), format!("factory/{id}"));
+        if dir.exists() {
+            left.push(format!("the worktree {}", dir.display()));
+        }
+        if git::yes(&self.project.root, &["show-ref", "-q", "--verify", &format!("refs/heads/{branch}")])? {
+            left.push(format!("the branch {branch}"));
+        }
+        if let Some(pr) = job["pr"].as_str() {
+            left.push(format!("the PR {pr}"));
+        }
+        if let Some(ticket) = job["ticket"]["id"].as_str() {
+            left.push(format!("the ticket {}", clean(ticket)));
+        }
+        let left = if left.is_empty() { String::new() } else { format!("\nThis stays: {}.", left.join(", ")) };
+        self.tell(id, format!("{} is stopped for good. /factory:run starts the work again, as a new job.{left}", clean(text(&job, "title"))));
+        Ok(())
+    }
+
     /// Starts a job that automatic intake took in.
     pub fn start_auto(&mut self, id: &str) -> Result<()> {
         self.project.change("set", id, "", &[("auto", "false")])?;
@@ -1091,6 +1254,9 @@ impl Engine {
                 "approve" => self.approve(target),
                 "rework" => self.rework(target, words),
                 "answer" => self.answer(target, words),
+                "pause" => self.pause(target),
+                "resume" => self.resume(target),
+                "stop" => self.stop(target),
                 "start" => self.need(target, "start").and_then(|_| self.start_auto(target)),
                 "run" => self.add(target, words, None).map(drop),
                 "next" => tickets::take(self, 1),
@@ -1111,6 +1277,21 @@ impl Engine {
 fn keep_builder(run: &mut Value) {
     if let Some(agents) = run["agents"].as_object_mut() {
         agents.retain(|name, _| name == "builder");
+    }
+}
+
+fn forget(from: &mut Value, keys: &[&str]) {
+    if let Some(map) = from.as_object_mut() {
+        map.retain(|key, _| !keys.contains(&key.as_str()));
+    }
+}
+
+/// Where a job was, for a note such as "You paused it in building."
+fn during(stage: &str) -> String {
+    match stage {
+        "needs-human" => "while it waited for you".into(),
+        "queued" | "ready" | "paused" => format!("while it was {stage}"),
+        _ => format!("in {stage}"),
     }
 }
 
