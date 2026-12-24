@@ -16,10 +16,15 @@ const KEEP: usize = 1000; // steps of one transcript
 const CODE: usize = 80; // characters
 const TEXT: usize = 200;
 
-/// The builder that works on a job now, as `run.json` names it.
-pub fn at_work(p: &Project, id: &str) -> Option<Value> {
+/// The builder that works on a job of the board now, as `run.json` names it.
+pub fn at_work(p: &Project, job: &Value) -> Option<Value> {
+    let id = board::text(job, "id");
     let run = p.run(id).ok()?;
     let step = if run["step"] == "build" {
+        // A job that is paused, or queued after that, keeps its step and maybe an agent of another session.
+        if job["stage"] != "building" {
+            return None;
+        }
         "build"
     } else {
         // `agents.fix` can stay behind after a fix, so the watch must be at that step too.
@@ -497,27 +502,31 @@ mod tests {
         let s = Sample::new("work");
         let p = &s.project;
         let (one, two) = (json!({ "agent": "one", "session": "s" }), json!({ "agent": "two", "session": "s" }));
+        let job = |stage: &str| json!({ "id": "a", "stage": stage });
         let run = |run: Value| p.save_run("a", &run).unwrap();
         let watch = |status: &str, step: Value| project::write_json(&p.job("a").join("watch.json"), &json!({ "status": status, "step": step })).unwrap();
-        assert_eq!((at_work(p, "a"), builder(p, "a")), (None, None), "it has no run.json");
+        assert_eq!((at_work(p, &job("building")), builder(p, "a")), (None, None), "it has no run.json");
 
         run(json!({ "step": "build", "agents": {} }));
-        assert_eq!(at_work(p, "a"), None, "the agent isn't started yet");
+        assert_eq!(at_work(p, &job("building")), None, "the agent isn't started yet");
         run(json!({ "step": "build", "agents": { "build": one, "builder": one } }));
-        assert_eq!(at_work(p, "a"), Some(one.clone()));
+        assert_eq!(at_work(p, &job("building")), Some(one.clone()));
+        for stage in ["paused", "queued", "stopped"] {
+            assert_eq!(at_work(p, &job(stage)), None, "{stage}");
+        }
         run(json!({ "step": "build", "fix": "round-1", "agents": { "build": two, "builder": two } }));
-        assert_eq!(at_work(p, "a"), Some(two.clone()), "a fix round");
+        assert_eq!(at_work(p, &job("building")), Some(two.clone()), "a fix round");
         for step in [json!("checks"), json!("review"), Value::Null] {
             run(json!({ "step": step, "agents": { "review-code": two, "builder": one } }));
-            assert_eq!((at_work(p, "a"), builder(p, "a")), (None, Some(one.clone())), "{step}");
+            assert_eq!((at_work(p, &job("building")), builder(p, "a")), (None, Some(one.clone())), "{step}");
         }
 
         run(json!({ "step": null, "agents": { "fix": two, "builder": two } }));
         watch("watching", json!("fix"));
-        assert_eq!(at_work(p, "a"), Some(two.clone()));
+        assert_eq!(at_work(p, &job("needs-human")), Some(two.clone()));
         for (status, step) in [("watching", json!("fix-checks")), ("watching", json!("judge")), ("watching", Value::Null), ("ended", json!("fix"))] {
             watch(status, step.clone());
-            assert_eq!(at_work(p, "a"), None, "{status} {step}");
+            assert_eq!(at_work(p, &job("building")), None, "{status} {step}");
         }
     }
 }

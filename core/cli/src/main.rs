@@ -19,6 +19,9 @@ factory take [n]                          start the next n lines of the backlog
 factory intake                            take in new tickets
 factory approve <job>                     merge it. The user must have typed /factory:approve or clicked in the app
 factory answer|rework <job>               with the user's words from .factory/inbox/<job>.md
+factory pause <job>                       stop its agents now, and keep its work and its place
+factory resume <job>                      go on with a paused job
+factory stop <job>                        end a job for good. Nothing is deleted or closed
 factory watch [<job or PR> [stop]]        start or stop a watch, or have all of them look now
 factory review <PR>                       review a PR that the factory didn't open
 
@@ -78,6 +81,9 @@ fn run(args: &[&str]) -> Result<()> {
             let words = e.project.take_inbox(&format!("{job}.md")).unwrap_or_default();
             e.rework(job, &words)
         }),
+        ["pause", job] => go(|e| e.pause(job)),
+        ["resume", job] => go(|e| e.resume(job)),
+        ["stop", job] => go(|e| e.stop(job)),
         ["watch"] => go(watch::check_all),
         ["watch", target] => go(|e| watch::start(e, target)),
         ["watch", target, "stop"] => go(|e| watch::stop(e, target)),
