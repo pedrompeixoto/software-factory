@@ -309,6 +309,10 @@ impl Engine {
     }
 
     fn schedules(&mut self) -> Result<()> {
+        // A run of `claude -p` ends with its answer. It would never end with `factory wait` in the background.
+        if std::env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e.starts_with("sdk-")) {
+            return Ok(());
+        }
         let path = self.project.path("session.json");
         let before = project::read_json(&path, json!({})).unwrap_or(json!({}));
         let intake = if self.config.get("source") == "none" { "off" } else { self.config.get("intake") };

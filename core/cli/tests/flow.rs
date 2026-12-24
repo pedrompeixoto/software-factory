@@ -50,6 +50,7 @@ impl World {
             .env("FACTORY_HOME", self.dir.join("home"))
             .env("HOME", &self.dir)
             .env("CLAUDE_CODE_SESSION_ID", &self.session)
+            .env("CLAUDE_CODE_ENTRYPOINT", "cli")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs([("GIT_AUTHOR_NAME", "T"), ("GIT_AUTHOR_EMAIL", "t@example.com"), ("GIT_COMMITTER_NAME", "T"), ("GIT_COMMITTER_EMAIL", "t@example.com")])
             .current_dir(self.dir.join("app"));
@@ -601,4 +602,18 @@ fn the_hook_is_silent_outside_a_factory() {
     assert!(w.hook(event("rm .factory/board.json")).contains("deny"));
     assert_eq!(w.hook(event("ls")), "");
     assert_eq!(w.hook(json!("nonsense")), "");
+}
+
+#[test]
+fn a_scripted_session_neither_listens_nor_schedules() {
+    let w = World::new("## Tickets\n\n- source: github\n- intake: 1h\n");
+    let kinds = |out: Vec<u8>| -> Vec<String> {
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        v["actions"].as_array().unwrap().iter().map(|a| a["do"].as_str().unwrap().to_string()).collect()
+    };
+    let bin = env!("CARGO_BIN_EXE_factory");
+    let scripted = kinds(w.command(bin).arg("next").env("CLAUDE_CODE_ENTRYPOINT", "sdk-cli").output().unwrap().stdout);
+    assert!(!scripted.iter().any(|k| k == "listen" || k == "schedule"), "{scripted:?}");
+    let normal = kinds(w.command(bin).arg("next").output().unwrap().stdout);
+    assert!(normal.contains(&"listen".into()) && normal.contains(&"schedule".into()), "{normal:?}");
 }
