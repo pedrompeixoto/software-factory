@@ -8,7 +8,7 @@ A [Claude Code](https://code.claude.com) plugin that takes tickets or descriptio
 - **It asks before it guesses.** Intake reads each job against your code. If it is clear, it goes on. If it needs a decision from you, it asks for your input. 
 - **Multiple agents, each with one role.** They get their context from files (`spec.md`, `build.md`, the reviews).
 - **You decide what merges.** By default every job that changes code stops at a pull request and waits for you, with the option to auto merge low risk changes.
-- **A desktop app** shows every job of all your projects, with its reviews and files. Approve, send back, answer and start jobs there, and change the settings.
+- **A desktop app** shows every job of all your projects, with its reviews and files. Approve, send back, answer, start, pause and stop jobs there, and change the settings.
 - **Its rules are code, not prompts.** A small Rust program owns the board, git, GitHub and the merge rules. It merges only after it has checked every rule.
 
 ## Install
@@ -44,6 +44,9 @@ The first command downloads the factory's program from this repo's releases to `
 | `/factory:answer <job-id> <answer>` | Answers the questions of a job that needs your input |
 | `/factory:approve <job-id>` | Merges a job that is waiting for your review |
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
+| `/factory:pause <job-id>` | Stops a job's agents now, and keeps its work so far |
+| `/factory:resume <job-id>` | Goes on with a paused job from where it was |
+| `/factory:stop <job-id>` | Ends a job for good, and deletes nothing |
 | `/factory:watch <job-id or PR>` | Looks after an open PR until it is ready: a job's, or one that the factory didn't open, `#12` or its link. Add `stop` to end it |
 | `/factory:review <PR>` | Reviews an open PR that the factory didn't open, `#12` or its link, and posts the result on it |
 | `/factory:app` | Opens the desktop app, and downloads it the first time |
@@ -51,11 +54,21 @@ The first command downloads the factory's program from this repo's releases to `
 | `/factory:board` | Shows the unfinished jobs, the backlog and the watches |
 | `/factory:init` | Writes or reviews `.claude/factory.md` |
 
+### Pause and stop
+
+You can pause or stop any unfinished job that the factory opened. Both stop its agents at once, free its slot and end its watch.
+
+- **A paused job** keeps its worktree, also work that isn't committed. `/factory:resume` puts it back to where it was, and a step that was cut off runs again. In a review, the verdicts that are in still count, unless the branch has a new commit. If no slot is free, or another job now changes the same files, it waits.
+- **Your approval doesn't survive a pause.** If you pause a job after you approved it and before it is merged, approve it again.
+- **A stopped job can't be resumed.** Its worktree, branch, PR and ticket stay, and so do its files in `.factory/`. Remove what you don't need. The factory doesn't take its ticket or backlog line by itself again, but `/factory:run` starts the work again as a new job.
+- **Only a Claude Code session can stop agents.** A click in the app waits until the connected session takes it, and agents of another session go on until they end. Their results don't count while the job is paused or stopped.
+
 ## The app
 
 `/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
 
-- **Buttons:** Approve, Rework, Answer, Start, Watch and Review do the same as the commands. New job, Start next and Outside PR do the same as `/factory:run`, `/factory:next`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
+- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next and Outside PR do the same as `/factory:run`, `/factory:next`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
+- **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it.
 - **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
 - **It notifies you when a job needs you,** in any project on its list. This works only while the app is open, also when it is minimized. macOS asks for your permission first. To turn it off, use the notification settings of your system.
@@ -129,7 +142,7 @@ A PR that waits for you can fail its checks, get conflicts or collect comments. 
 - **It merges only with `merge: auto`,** and only low-risk PRs. With `merge: ask`, the default, it never merges.
 - **It never approves or force-pushes,** and is told never to skip or weaken a test.
 - **It checks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. A fix that is under way may take up to half an hour longer. In a new session, the next factory command except `board` and `init` picks the watch up again. Use auto mode for it: otherwise a check stops at the first permission prompt until you answer.
-- **To end it early,** use `/factory:watch <job-id> stop`. `/factory:approve` and `/factory:rework` end it too. A fix that isn't pushed yet is taken out of the worktree and kept in a local branch, `factory-dropped/<job-id>-<n>`.
+- **To end it early,** use `/factory:watch <job-id> stop`. `/factory:approve`, `/factory:rework`, `/factory:pause` and `/factory:stop` end it too, and `/factory:resume` doesn't start it again. A fix that isn't pushed yet is taken out of the worktree and kept in a local branch, `factory-dropped/<job-id>-<n>`.
 - **`watch`** under `## Settings` in `.claude/factory.md` is `ask` by default: a watch starts only when you type the command. With `auto`, it starts by itself for every PR of the factory that waits for you.
 
 Before you use it, know that:
