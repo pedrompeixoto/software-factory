@@ -215,11 +215,12 @@ claude plugin validate ./software-factory --strict
 
 A checkout with a build uses that one, and downloads nothing.
 
-To release:
+The plugin and the program share one version number. To release:
 
-1. If `core/` changed, raise `version` in `core/Cargo.toml`, and push a tag such as `core-v0.1.0`. CI builds the programs and publishes them as a release.
-2. Replace `scripts/core.lock` with the lines in that release's notes.
-3. Raise `version` in `.claude-plugin/plugin.json` and merge to `main`. Without a new version, installed copies don't update.
+1. On a branch, raise `version` in `.claude-plugin/plugin.json`, and turn "Unreleased" in [CHANGELOG.md](CHANGELOG.md) into the new version, such as `## 0.6.1: <title> (<date>)`.
+2. If `core/` changed, raise `version` in `core/Cargo.toml` too, and push a tag such as `v0.6.1` on the branch. CI builds the programs and publishes the release. Replace `scripts/core.lock` with the lines at the end of its notes.
+3. Merge to `main`. Without a new version, installed copies don't update.
+4. If `core/` didn't change, push the tag on `main` now. CI publishes only the notes, and the plugin keeps using the programs of the last release that has them.
 
 ## License
 

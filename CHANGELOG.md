@@ -1,0 +1,73 @@
+# Changelog
+
+What changed for users in each version. The release workflow copies a version's section into its GitHub release.
+
+## Unreleased
+
+### Changed
+
+- **One version number:** the program and the desktop app now have the plugin's version, and a release has one tag, such as `v0.6.1`.
+
+## 0.6.0: A Rust core and a desktop app (2026-12-24)
+
+The factory's rules are now code instead of prompts, and the dashboard is a desktop app. (#42)
+
+### New
+
+- **Desktop app:** `/factory:app` opens it. It shows the jobs of all your projects, and opens no port.
+- **Buttons:** approve, rework, answer, start, watch and review jobs, and create new ones, from the app. A Claude Code session does the work, and `/factory:connect` connects an open one.
+- **Settings screen** for `.claude/factory.md`.
+- **Protected paths:** files listed under `## Protected paths` in `.claude/factory.md` never merge without you. `.claude/**` and `.github/**` are always protected.
+
+### Changed
+
+- **A Rust program runs the loop.** It owns the board, git, GitHub, watches and merges. Claude reads far fewer instructions for each job, and a board change takes about 5 ms.
+- **A merge that needs your approval needs proof:** you typed `/factory:approve`, or clicked in the app. Every merge rule is checked again right before the merge.
+- **`python3` and `jq` are no longer needed.** The first command downloads the program for your computer, and runs it only if its SHA-256 is in the plugin.
+
+### Removed
+
+- The dashboard in the browser, and its local web server.
+
+### Known limits
+
+- It hasn't yet taken a job through a pull request on the real GitHub, or run a watch with real agents. Start with a small job and `merge: ask`.
+- The downloads for Linux and Intel Macs were built and tested by CI, but the published files haven't been tried there. On Linux the app needs WebKitGTK.
+- The Mac app isn't signed by Apple.
+- "Open a session" in the app takes over from a session that is already connected, without a warning.
+- The app has no button to close a job that is no longer needed.
+
+### Updating
+
+- Your board, jobs and `.claude/factory.md` keep working.
+- Use one session for each project.
+
+## 0.5.0: Review and watch any PR (2026-12-23)
+
+- **Review any PR:** `/factory:review <PR>` has the three reviewers check an open PR that the factory didn't open, and posts the result on it. (#31)
+- **Watch any PR:** `/factory:watch <PR>` fixes failed checks, conflicts and clear review comments on it. It never merges these PRs. (#32)
+- **Dashboard:** new "Intake" and "In review" columns, and "Merged" is now "Done". (#30, #31)
+
+## 0.4.0: Watch a PR, and a model for each agent (2026-12-23)
+
+- **Watch a PR:** `/factory:watch <job-id>` looks after a job's PR while it waits for you. With `merge: auto`, it can merge a low-risk PR after the approver has checked it again. (#26)
+- **Models:** choose the Claude model of each agent under `## Models` in `.claude/factory.md`. (#24)
+- **Flow diagram** in the README. (#22)
+
+## 0.3.0: Project name, ticket icons and reviewer names (2026-12-22)
+
+- **Project name** in the dashboard's header and browser tab. (#9)
+- **Ticket icons** show which tool a ticket comes from. (#13)
+- **Reviewer names** beside the review marks on each card. (#16)
+
+## 0.2.0: Jobs from tickets, intake questions and a new dashboard (2026-12-22)
+
+- **Tickets:** fill the backlog from GitHub Issues, Linear, Jira and other tools. (#1)
+- **Intake:** a new agent checks each job first, and asks you if something is unclear. Labelled tickets are taken in every hour. (#1)
+- **Redesigned dashboard,** with what needs you first. (#8)
+- **Logo and favicon.** (#6)
+
+## 0.1.0: First version (2026-12-22)
+
+- **The loop:** a planner, a builder, three reviewers and an approver take a job from a description to a reviewed pull request, each job in its own git worktree.
+- **A backlog** and a live dashboard on your own computer.

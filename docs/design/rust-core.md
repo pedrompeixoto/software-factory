@@ -187,8 +187,8 @@ A `core/` folder with one Rust workspace: a shared library and two programs.
 
 The plugin is installed from git, so it has no build step to compile Rust on the user's computer.
 
-1. CI builds `factory` for macOS (arm64, x86_64) and Linux (arm64, x86_64, static), and publishes them as a GitHub release, `core-v<version>`.
-2. The plugin has a file, `scripts/core.lock`, with that version and the SHA-256 of each download.
+1. CI builds `factory` for macOS (arm64, x86_64) and Linux (arm64, x86_64, static), and publishes them as a GitHub release, `v<version>`.
+2. The plugin has a file, `scripts/core.lock`, with that release and the SHA-256 of each download.
 3. `scripts/factory`, a short `sh` script, finds the binary in `~/.cache/software-factory/<version>/`. If it isn't there, it downloads it, checks the SHA-256, and only then runs it. If the sum is wrong, it deletes the file and stops.
 
 The desktop app is in the same release, but apart: `factory app` downloads it only when the user first opens it, with the same version and SHA-256 checks. What it costs:

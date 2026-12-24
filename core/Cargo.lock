@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "factory-app"
-version = "0.1.0"
+version = "0.6.0"
 dependencies = [
  "factory-core",
  "serde_json",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "factory-cli"
-version = "0.1.0"
+version = "0.6.0"
 dependencies = [
  "factory-core",
  "serde_json",
@@ -728,7 +728,7 @@ dependencies = [
 
 [[package]]
 name = "factory-core"
-version = "0.1.0"
+version = "0.6.0"
 dependencies = [
  "globset",
  "serde_json",

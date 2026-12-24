@@ -34,7 +34,7 @@ A Claude Code plugin named `factory`, and the marketplace that lists it. This re
 - `core/lib/`: the rules, the board, git, GitHub, tickets and watches. `rules.rs` decides what follows from a result and what may merge.
 - `core/cli/`: the `factory` command, and tests of whole runs with a fake `gh`.
 - `core/app/`: the desktop app (Tauri). Its interface is plain HTML, CSS and JavaScript in `ui/`.
-- `scripts/factory`: downloads the program of this version, checks it against `scripts/core.lock`, and runs it.
+- `scripts/factory`: downloads the program of the release in `scripts/core.lock`, checks its SHA-256, and runs it.
 - `hooks/hooks.json`: calls `factory hook`, which notes what the user typed and guards the factory's files.
 - `reference/orchestrator.md`: how the session does what the program says. The commands in `skills/*/SKILL.md` rely on it.
 - `agents/`: the seven agents, one markdown file each.
@@ -49,7 +49,7 @@ Rules that a change must not break:
 - Stages, verdict words, job file names, settings and `board.json` fields are shared by the program, the app, agents, skills and README. Change one, and search for it everywhere.
 - Projects already have a `.claude/factory.md`. A missing setting or section needs a safe default in `core/lib/src/config.rs`.
 - A rule goes in `core/lib/`, with a test, and not in a prompt. An agent's file and a `person.json` entry are the only things that the program takes as an answer.
-- Update `README.md` when a command, setting or behavior changes.
+- Update `README.md` when a command, setting or behavior changes, and add a line under "Unreleased" in `CHANGELOG.md`.
 
 ## Style
 
