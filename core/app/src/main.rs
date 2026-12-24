@@ -1,13 +1,17 @@
 //! The desktop app. Its interface can only ask for the board, the job files and the settings of a listed project, and
 //! leave requests for the Claude Code session that runs the factory there. It runs no command of its own on a project.
+//! A thread notifies the user when a job of any listed project needs them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
+use factory_core::text::clean;
 use factory_core::{Result, fail, github, rules, state};
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const FILES: [&str; 13] = [
     "comment.md",
@@ -209,6 +213,196 @@ fn open_session(root: &str) -> Result<()> {
     std::process::Command::new("x-terminal-emulator").arg("-e").arg(&file).current_dir(&p.root).spawn().map(drop).map_err(|_| format!("No terminal was found. {by_hand}"))
 }
 
+// ---- Notifications -------------------------------------------------------------------------------
+
+/// What a notification says about a reason. It must match REASONS in ui/app.js.
+fn reason_words(reason: &str) -> &'static str {
+    match reason {
+        "input" => "Needs your answer",
+        "review" => "Stuck after review",
+        "pr" => "PR waiting for you",
+        "problem" => "Something failed",
+        _ => "Needs you",
+    }
+}
+
+const TITLE_LIMIT: usize = 120;
+
+#[derive(Debug, PartialEq)]
+struct Notice {
+    title: String,
+    body: &'static str,
+}
+
+impl Notice {
+    /// The title may come from a stranger, so it stays out of the body, where some Linux desktops read markup.
+    fn new(project: &Project, job: &Value) -> Notice {
+        let name = Some(text(job, "title")).filter(|t| !clean(t).trim().is_empty()).unwrap_or(text(job, "id"));
+        let mut title = clean(&format!("{}: {name}", project.name()));
+        if title.chars().count() > TITLE_LIMIT {
+            title = title.chars().take(TITLE_LIMIT - 1).chain(['…']).collect();
+        }
+        Notice { title, body: reason_words(text(job, "reason")) }
+    }
+}
+
+/// For each project, by its root, the id and reason of every job that waited for the user at the last look.
+#[derive(Default)]
+struct Waiting(HashMap<String, HashSet<(String, String)>>);
+
+impl Waiting {
+    /// Looks at the boards of all listed projects, and returns what is new since the last look. The first look at a
+    /// project only notes what waits. What can't be read stays as it was, so it is neither lost nor repeated.
+    fn look(&mut self, list: Result<Value>) -> Vec<Notice> {
+        let Ok(list) = list else { return Vec::new() };
+        let roots: Vec<&str> = list["projects"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        self.0.retain(|root, _| roots.contains(&root.as_str()));
+        let mut notices = Vec::new();
+        for root in roots {
+            let project = Project { root: root.into() };
+            let Ok(all) = project.board() else { continue };
+            // A reason is only set when a job starts to wait, so another one means that it left and came back.
+            let key = |job: &Value| (text(job, "id").to_string(), text(job, "reason").to_string());
+            let jobs: Vec<&Value> = board::jobs(&all).iter().filter(|j| j["stage"] == "needs-human").collect();
+            let before = self.0.insert(root.to_string(), jobs.iter().map(|j| key(j)).collect());
+            if let Some(before) = before {
+                notices.extend(jobs.iter().filter(|j| !before.contains(&key(j))).map(|j| Notice::new(&project, j)));
+            }
+        }
+        notices
+    }
+}
+
+/// Looks as often as the interface does. It has its own thread, since the system slows down the timers of a hidden window.
+fn notify(system: system::Notifications) {
+    let mut waiting = Waiting::default();
+    loop {
+        for notice in waiting.look(list()) {
+            system.show(&notice);
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+/// Without notifications, the rest of the app still works, so an error here is only printed.
+fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let system = system::Notifications::prepare(app.handle());
+    if let Err(e) = std::thread::Builder::new().name("notify".into()).spawn(move || notify(system)) {
+        eprintln!("Could not start the thread for notifications: {e}");
+    }
+    Ok(())
+}
+
+/// The system's notifications. Tauri's plugin uses an older interface of macOS, which shows nothing while the app is in
+/// front, and loses the notification for which macOS asks the user's permission. A click brings the app forward.
+#[cfg(target_os = "macos")]
+mod system {
+    use super::Notice;
+    use block2::{DynBlock, RcBlock};
+    use objc2::rc::Retained;
+    use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{AnyThread, define_class, msg_send};
+    use objc2_foundation::{NSBundle, NSError, NSString, NSUUID};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest, UNUserNotificationCenter,
+        UNUserNotificationCenterDelegate,
+    };
+
+    define_class!(
+        // SAFETY: NSObject has no rules for subclasses, and this one has no state and no Drop.
+        #[unsafe(super(NSObject))]
+        #[name = "FactoryNotificationDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            /// Without it, macOS shows no banner while the app is in front.
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(&self, _center: &UNUserNotificationCenter, _notification: &UNNotification, done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
+                done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
+            }
+        }
+    );
+
+    pub struct Notifications {
+        in_bundle: bool,
+    }
+
+    impl Notifications {
+        /// Asks for the user's permission. macOS asks them only once.
+        pub fn prepare(_app: &tauri::AppHandle) -> Notifications {
+            // Outside a bundle, such as after `cargo run`, asking for the center would end the app.
+            let in_bundle = NSBundle::mainBundle().bundlePath().to_string().ends_with(".app");
+            if in_bundle {
+                let center = UNUserNotificationCenter::currentNotificationCenter();
+                let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
+                center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                std::mem::forget(delegate); // the center doesn't keep it alive
+                let asked = RcBlock::new(|_allowed: Bool, error: *mut NSError| print(error));
+                center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &asked);
+            }
+            Notifications { in_bundle }
+        }
+
+        pub fn show(&self, notice: &Notice) {
+            if !self.in_bundle {
+                return eprintln!("Could not show a notification: macOS shows them only for the bundled app.");
+            }
+            let content = UNMutableNotificationContent::new();
+            content.setTitle(&NSString::from_str(&notice.title));
+            content.setBody(&NSString::from_str(notice.body));
+            let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSUUID::new().UUIDString(), &content, None);
+            let added = RcBlock::new(print);
+            UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, Some(&added));
+        }
+    }
+
+    fn print(error: *mut NSError) {
+        // SAFETY: macOS passes null or an error that lives until the handler returns.
+        if let Some(e) = unsafe { error.as_ref() } {
+            eprintln!("Could not show a notification: {}", e.localizedDescription());
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod system {
+    use super::Notice;
+    use tauri::Manager;
+    use tauri_plugin_notification::NotificationExt;
+
+    /// Nothing if the plugin didn't start.
+    pub struct Notifications(Option<tauri::AppHandle>);
+
+    impl Notifications {
+        /// Makes a click on a notification bring the window forward.
+        pub fn prepare(app: &tauri::AppHandle) -> Notifications {
+            let handle = app.clone();
+            let ready = app.plugin(tauri_plugin_notification::init()).map_err(|e| e.to_string()).and_then(|()| {
+                let on_click = move |action: &tauri_plugin_notification::ActionPerformed| {
+                    if let Some(window) = handle.get_webview_window("main").filter(|_| action.action_id() == "tap") {
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                    }
+                };
+                app.notification().on_action(on_click).map_err(|e| e.to_string())
+            });
+            if let Err(e) = &ready {
+                eprintln!("Could not prepare notifications: {e}");
+            }
+            Notifications(ready.is_ok().then(|| app.clone()))
+        }
+
+        pub fn show(&self, notice: &Notice) {
+            let Some(app) = &self.0 else { return };
+            if let Err(e) = app.notification().builder().title(&notice.title).body(notice.body).show() {
+                eprintln!("Could not show a notification: {e}");
+            }
+        }
+    }
+}
+
 fn main() {
     // One window is enough: a second start only selects its project, which the first one notices.
     let home = project::home().unwrap_or_default();
@@ -218,6 +412,7 @@ fn main() {
         return;
     }
     let app = tauri::Builder::default()
+        .setup(setup)
         .invoke_handler(tauri::generate_handler![projects, forget, load, files, act, settings, save_settings, open_url, open_session])
         .run(tauri::generate_context!());
     if let Err(e) = app {
@@ -236,7 +431,7 @@ mod tests {
         let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("factory-app-{}", std::process::id()));
         let root = dir.join("shop");
         std::fs::create_dir_all(root.join(".claude")).unwrap();
-        // The test has no other threads that read the environment.
+        // The other tests read the environment only through std, which has a lock for it.
         unsafe { std::env::set_var("FACTORY_HOME", dir.join("home")) };
         let p = Project { root: root.clone() };
         for args in [&["init", "-q"][..], &["remote", "add", "origin", "https://github.com/acme/shop.git"]] {
@@ -292,5 +487,133 @@ mod tests {
         forget(name).unwrap();
         assert_eq!(projects().unwrap()["projects"], json!([]));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A listed project with an empty board, away from FACTORY_HOME.
+    fn project(test: &str, name: &str) -> Project {
+        let root = std::env::temp_dir().join(format!("factory-notify-{test}-{}", std::process::id())).join(name);
+        std::fs::create_dir_all(root.join(".factory")).unwrap();
+        let p = Project { root };
+        std::fs::write(p.path("board.json"), r#"{ "jobs": [] }"#).unwrap();
+        p
+    }
+
+    fn listed(projects: &[&Project]) -> Result<Value> {
+        let roots: Vec<_> = projects.iter().map(|p| p.root.to_str().unwrap()).collect();
+        Ok(json!({ "projects": roots, "selected": roots.first() }))
+    }
+
+    fn done(p: &Project) {
+        std::fs::remove_dir_all(p.root.parent().unwrap()).unwrap();
+    }
+
+    fn notice(title: &str, body: &'static str) -> Notice {
+        Notice { title: title.into(), body }
+    }
+
+    #[test]
+    fn notifies_once_when_a_job_starts_to_wait() {
+        let p = project("once", "shop");
+        let mut waiting = Waiting::default();
+        let mut look = || waiting.look(listed(&[&p]));
+        let stop = |id: &str, reason: &str| p.change("stop", id, "needs-human", &[("reason", reason)]).unwrap();
+        p.change("add", "old", "", &[("title", "Old")]).unwrap();
+        stop("old", "pr");
+        p.change("add", "a", "", &[("title", "A")]).unwrap();
+        assert_eq!(look(), [], "it waited before the app started");
+
+        stop("a", "input");
+        assert_eq!(look(), [notice("shop: A", "Needs your answer")]);
+        assert_eq!(look(), []);
+        p.change("start", "a", "building", &[]).unwrap();
+        assert_eq!(look(), []);
+        stop("a", "input");
+        assert_eq!(look(), [notice("shop: A", "Needs your answer")], "it left and came back");
+        stop("a", "problem");
+        assert_eq!(look(), [notice("shop: A", "Something failed")], "it left and came back between two looks");
+        assert_eq!(look(), []);
+
+        p.change("add", "new", "", &[("title", "New")]).unwrap();
+        stop("new", "review");
+        assert_eq!(look(), [notice("shop: New", "Stuck after review")], "it is new on the board");
+        p.change("stop", "new", "watched", &[]).unwrap();
+        p.change("add", "seen", "", &[("title", "Seen")]).unwrap();
+        p.change("stop", "seen", "watched", &[]).unwrap();
+        assert_eq!(look(), [], "watched doesn't need anybody");
+        done(&p);
+    }
+
+    #[test]
+    fn notifies_for_every_listed_project() {
+        let (shop, blog) = (project("all", "shop"), project("all", "blog"));
+        let mut waiting = Waiting::default();
+        assert_eq!(waiting.look(listed(&[&shop])), []);
+        let wait = |p: &Project, id: &str| {
+            p.change("add", id, "", &[("title", id)]).unwrap();
+            p.change("stop", id, "needs-human", &[("reason", "pr")]).unwrap();
+        };
+        wait(&blog, "a");
+        assert_eq!(waiting.look(listed(&[&shop, &blog])), [], "it waited before its project was on the list");
+        wait(&blog, "b");
+        assert_eq!(waiting.look(listed(&[&shop, &blog])), [notice("blog: b", "PR waiting for you")], "the selected project is the other one");
+
+        wait(&blog, "c");
+        assert_eq!(waiting.look(listed(&[&shop])), []);
+        assert_eq!(waiting.look(listed(&[&shop, &blog])), [], "a project that comes back is new");
+        done(&shop);
+    }
+
+    #[test]
+    fn a_failed_look_repeats_and_loses_nothing() {
+        let p = project("broken", "shop");
+        let mut waiting = Waiting::default();
+        for id in ["a", "b"] {
+            p.change("add", id, "", &[("title", id)]).unwrap();
+        }
+        p.change("stop", "a", "needs-human", &[("reason", "pr")]).unwrap();
+        assert_eq!(waiting.look(listed(&[&p])), []);
+
+        let good = std::fs::read_to_string(p.path("board.json")).unwrap();
+        for broken in ["", "{", "[]", r#"{ "jobs": [1] }"#] {
+            std::fs::write(p.path("board.json"), broken).unwrap();
+            assert_eq!(waiting.look(listed(&[&p])), []);
+        }
+        std::fs::remove_file(p.path("board.json")).unwrap();
+        assert_eq!(waiting.look(listed(&[&p])), []);
+        assert_eq!(waiting.look(fail("The list is broken.")), []);
+        std::fs::write(p.path("board.json"), good).unwrap();
+        assert_eq!(waiting.look(listed(&[&p])), [], "it was seen before");
+
+        std::fs::write(p.path("board.json"), "{").unwrap();
+        assert_eq!(waiting.look(listed(&[&p])), []);
+        let jobs = json!({ "jobs": [{ "id": "a", "stage": "needs-human", "reason": "pr" }, { "id": "b", "stage": "needs-human", "reason": "input" }] });
+        std::fs::write(p.path("board.json"), jobs.to_string()).unwrap();
+        assert_eq!(waiting.look(listed(&[&p])), [notice("shop: b", "Needs your answer")], "it changed meanwhile");
+        done(&p);
+    }
+
+    #[test]
+    fn a_notification_is_safe_to_show() {
+        let p = Project { root: "/x/shop".into() };
+        let of = |title: Value, reason: &str| Notice::new(&p, &json!({ "id": "a-job", "title": title, "reason": reason, "note": "A note" }));
+        for (reason, body) in
+            [("input", "Needs your answer"), ("review", "Stuck after review"), ("pr", "PR waiting for you"), ("problem", "Something failed"), ("other", "Needs you")]
+        {
+            assert_eq!(of(json!("Add a cart"), reason), notice("shop: Add a cart", body));
+        }
+        let page = include_str!("../ui/app.js").lines().find(|l| l.starts_with("const REASONS")).unwrap();
+        for reason in ["input", "review", "pr", "problem"] {
+            assert!(page.contains(&format!("{reason}: '{}'", reason_words(reason))), "ui/app.js says something else for {reason}");
+        }
+        for none in [json!(null), json!(""), json!(" \u{200b}")] {
+            assert_eq!(of(none, "pr").title, "shop: a-job");
+        }
+        assert_eq!(of(json!("a\n\0b\u{202e}"), "pr").title, "shop: a  b ");
+        assert_eq!(of(json!("<b>Hi</b> & <img src=x>"), "pr"), notice("shop: <b>Hi</b> & <img src=x>", "PR waiting for you"));
+        let long = of(json!("é".repeat(5000)), "pr").title;
+        assert_eq!(long.chars().count(), 120);
+        assert!(long.starts_with("shop: éé") && long.ends_with("é…"));
+        assert_eq!(of(json!("x".repeat(114)), "pr").title.chars().count(), 120);
+        assert!(!of(json!("x".repeat(114)), "pr").title.ends_with('…'));
     }
 }
