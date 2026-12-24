@@ -5,7 +5,9 @@ use crate::{Result, fail, time};
 use serde_json::{Map, Value, json};
 
 pub const ACTIVE: [&str; 5] = ["intake", "planning", "building", "reviewing", "approving"];
-pub const RESTING: [&str; 6] = ["queued", "ready", "needs-human", "merged", "reviewed", "watched"];
+pub const RESTING: [&str; 8] = ["queued", "ready", "needs-human", "merged", "reviewed", "watched", "paused", "stopped"];
+/// The user took these jobs out of the loop, so nothing happens to them and no result counts.
+pub const HALTED: [&str; 2] = ["paused", "stopped"];
 pub const REVIEWERS: [&str; 3] = ["ui-ux", "security", "code"];
 
 /// One change to one job. The pairs are applied last, in the same write.
@@ -190,7 +192,8 @@ pub fn apply(board: &mut Value, change: &Change) -> Result<Option<i64>> {
             if stage == "needs-human" && job["reason"].is_null() {
                 return fail("The stage needs-human needs a reason.");
             }
-            if stage == "reviewed" {
+            // A paused job goes on with its round, so that one stays as it is.
+            if ["reviewed", "stopped"].contains(&stage) {
                 tidy_round(rounds(job)?);
             }
         }
@@ -310,5 +313,17 @@ mod tests {
         change(&mut b, "round", "a", "", &[]).unwrap();
         change(&mut b, "stop", "a", "reviewed", &[]).unwrap();
         assert_eq!(b["jobs"][0]["rounds"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_stopped_round_is_tidied_and_a_paused_one_is_kept() {
+        let mut b = with(&["a"]);
+        change(&mut b, "start", "a", "reviewing", &[]).unwrap();
+        change(&mut b, "verdict", "a", "", &[("code", "pass")]).unwrap();
+        change(&mut b, "stop", "a", "paused", &[("note", "x")]).unwrap();
+        assert_eq!(b["jobs"][0]["rounds"], json!([{ "ui-ux": "running", "security": "running", "code": "pass" }]));
+        assert_eq!((&b["jobs"][0]["slot"], &b["jobs"][0]["note"]), (&Value::Null, &json!("x")));
+        change(&mut b, "stop", "a", "stopped", &[]).unwrap();
+        assert_eq!(b["jobs"][0]["rounds"], json!([{ "ui-ux": null, "security": null, "code": "pass" }]));
     }
 }

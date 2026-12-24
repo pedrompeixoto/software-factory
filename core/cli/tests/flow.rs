@@ -656,3 +656,321 @@ fn a_scripted_session_neither_listens_nor_schedules() {
     let normal = kinds(w.command(bin).arg("next").output().unwrap().stdout);
     assert!(normal.contains(&"listen".into()) && normal.contains(&"schedule".into()), "{normal:?}");
 }
+
+impl World {
+    /// `run.json` of a job.
+    fn progress(&self, id: &str) -> Value {
+        serde_json::from_str(&fs::read_to_string(self.file(&format!("jobs/{id}/run.json"))).unwrap()).unwrap()
+    }
+
+    fn until_build(&self, id: &str, title: &str, file: &str) {
+        self.add(title);
+        self.intake(id);
+        self.plan(id, file);
+    }
+
+    fn until_review(&self, id: &str, title: &str) {
+        self.until_build(id, title, "src/a.txt");
+        self.build(id, "two");
+    }
+}
+
+fn agents_to_stop(next: &Value) -> Vec<&str> {
+    next["actions"].as_array().unwrap().iter().filter(|a| a["do"] == "stop-agent").map(|a| a["to"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn a_paused_build_frees_its_slot_and_builds_again() {
+    let mut w = World::new(&CONFIG.replace("- base: main", "- base: main\n- parallel: 1"));
+    w.until_build("change-a", "Change a", "src/a.txt");
+    w.run("started change-a build agent1");
+    w.add("Change b");
+    assert_eq!(w.stage("change-b"), "queued");
+    w.sh("echo half > app/.claude/worktrees/change-a/src/a.txt");
+
+    let next = w.run("pause change-a");
+    assert_eq!(agents_to_stop(&next), ["agent1"], "once, though it is noted as the builder too");
+    assert_eq!(short(&next), ["stop-agent", "spawn intake"], "the queued job gets the slot");
+    assert!(next.to_string().contains("/factory:resume change-a"));
+    let job = w.job("change-a");
+    assert_eq!((&job["stage"], &job["slot"], &job["note"]), (&json!("paused"), &Value::Null, &json!("You paused it in building.")));
+    assert!(w.try_run("state").unwrap().contains("change-a: paused"), "it is still unfinished");
+
+    w.run("started change-b intake agent2");
+    assert_eq!(w.todo(), ["wait"]);
+    let before = (w.job("change-a"), w.progress("change-a"));
+    assert!(w.try_run("done change-a build").unwrap_err().contains("paused"));
+    // An agent that was started just before the pause must be stopped too. The others are noted.
+    let late = w.try_run("started change-a build agent3 change-b intake agent4").unwrap_err();
+    assert!(late.contains("agent3") && !late.contains("agent4"), "{late}");
+    assert_eq!(w.progress("change-b")["agents"]["intake"]["agent"], "agent4");
+    assert!(w.try_run("pause change-a").unwrap_err().contains("resume, stop"));
+    w.session = "s2".into();
+    assert_eq!(w.todo(), ["spawn intake"], "only the other job");
+    assert_eq!((w.job("change-a"), w.progress("change-a")), before);
+    assert_eq!(w.sh("cat app/.claude/worktrees/change-a/src/a.txt"), "half");
+
+    // The only slot is taken, so it waits for it.
+    let next = w.run("resume change-a");
+    assert_eq!(short(&next), ["spawn intake"]);
+    assert!(next.to_string().contains("when a slot is free"), "{next}");
+    assert_eq!(w.stage("change-a"), "queued");
+    let next = w.run("pause change-b");
+    assert_eq!(short(&next), ["spawn build"]);
+    assert_eq!(w.stage("change-a"), "building");
+    assert_eq!((&w.progress("change-a")["paused"], &w.progress("change-a")["resume"]), (&Value::Null, &Value::Null));
+    w.build("change-a", "two");
+    assert_eq!((w.stage("change-a"), w.job("change-a")["rounds"].as_array().unwrap().len()), ("reviewing".into(), 1));
+}
+
+#[test]
+fn a_resumed_job_waits_for_the_same_files() {
+    let w = World::new(CONFIG);
+    w.until_build("change-a", "Change a", "src/a.txt");
+    w.run("pause change-a");
+    w.until_build("change-b", "Change b", "src/a.txt");
+    assert_eq!(w.stage("change-b"), "building");
+    let next = w.run("resume change-a").to_string();
+    assert!(next.contains("when change-b is done"), "{next}");
+    assert_eq!((w.stage("change-a"), &w.job("change-a")["waitsFor"]), ("queued".into(), &json!("change-b")));
+    // The other way round, a paused job holds nobody up.
+    assert_eq!(short(&w.run("pause change-b")), ["spawn build"]);
+    assert_eq!(w.stage("change-a"), "building");
+}
+
+#[test]
+fn a_paused_review_goes_on_with_its_round() {
+    let w = World::new(CONFIG);
+    w.until_review("change-a", "Change a");
+    w.run("started change-a review-ui-ux u change-a review-security s change-a review-code c");
+    w.write("jobs/change-a/round-1/review-code.md", "VERDICT: PASS\n");
+    w.run("done change-a review-code");
+    let mut stopped = w.run("pause change-a");
+    stopped["actions"].as_array_mut().unwrap().sort_by_key(|a| a["to"].to_string());
+    assert_eq!(agents_to_stop(&stopped), ["s", "u"]);
+    assert_eq!(short(&w.run("resume change-a")), ["spawn review-ui-ux", "spawn review-security"]);
+    let job = w.job("change-a");
+    assert_eq!((&job["stage"], &job["note"]), (&json!("reviewing"), &Value::Null));
+    assert_eq!(job["rounds"], json!([{ "ui-ux": "running", "security": "running", "code": "pass" }]));
+
+    // The verdict was for another commit.
+    w.run("pause change-a");
+    w.commit(&w.worktree("change-a"), "src/a.txt", "mine");
+    assert_eq!(short(&w.run("resume change-a")).len(), 3);
+    assert_eq!(w.job("change-a")["rounds"].as_array().unwrap().len(), 2);
+    w.review("change-a", 2, ["PASS"; 3]);
+    assert_eq!(w.stage("change-a"), "approving");
+}
+
+#[test]
+fn a_job_that_waits_comes_back_as_it_was() {
+    let w = World::new(&CONFIG.replace("- base: main", "- base: main\n- parallel: 1"));
+    let there_and_back = |id: &str| {
+        let of = |job: Value| (job["stage"].clone(), job["reason"].clone(), job["note"].clone());
+        let before = of(w.job(id));
+        w.run(&format!("pause {id}"));
+        assert_eq!(w.stage(id), "paused");
+        let next = w.run(&format!("resume {id}"));
+        assert_eq!(of(w.job(id)), before, "{id}");
+        next
+    };
+    w.add("Change a");
+    w.add("Change b");
+    there_and_back("change-b");
+    w.write("jobs/change-a/intake.md", "NEEDS INPUT\n\n## Why\n\nIt could be two things.\n\n## Questions\n\n1. Which?\n");
+    w.run("done change-a intake");
+    let next = there_and_back("change-a").to_string();
+    assert!(next.contains("It could be two things."), "{next}");
+    w.run("pause change-a");
+    assert_eq!(w.job("change-a")["note"], "You paused it while it waited for you. It could be two things.");
+    w.run("resume change-a");
+    w.write("inbox/change-a.md", "The first.");
+    w.run("answer change-a");
+    assert_eq!(w.stage("change-a"), "queued", "it takes answers again");
+    w.try_run("board set change-b auto=true").unwrap();
+    w.intake("change-b");
+    assert_eq!(w.stage("change-b"), "ready");
+    there_and_back("change-b");
+    assert_eq!(w.progress("change-b")["step"], "plan");
+}
+
+#[test]
+fn an_approval_does_not_survive_a_pause() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    w.types("factory:approve", "change-a");
+    assert_eq!(short(&w.run("approve change-a")), ["run checks"]);
+    w.sh("echo junk > app/.claude/worktrees/change-a/junk.txt");
+    w.run("pause change-a");
+    assert!(!w.dir.join(w.worktree("change-a")).join("junk.txt").exists(), "what the checks left is gone");
+    assert!(w.try_run("done change-a checks pass").unwrap_err().contains("paused"));
+    assert_eq!(short(&w.run("resume change-a")), ["idle"]);
+    let job = w.job("change-a");
+    assert_eq!((&job["stage"], &job["reason"]), (&json!("needs-human"), &json!("pr")));
+    assert!(job["note"].as_str().unwrap().contains("approve it again"));
+    assert!(w.try_run("done change-a checks pass").is_err());
+    assert!(w.try_run("approve change-a").unwrap_err().contains("no sign that the user approved"));
+    w.types("factory:approve", "change-a");
+    w.run("approve change-a");
+    w.run("done change-a checks pass");
+    assert_eq!(w.stage("change-a"), "merged");
+    for command in ["pause", "resume", "stop"] {
+        assert!(w.try_run(&format!("{command} change-a")).is_err(), "it is merged: {command}");
+    }
+}
+
+#[test]
+fn a_pause_during_the_checks_keeps_the_approvers_decision() {
+    let w = World::new(&CONFIG.replace("merge: ask", "merge: auto"));
+    w.until_review("change-a", "Change a");
+    w.review("change-a", 1, ["PASS"; 3]);
+    w.decide("change-a", "APPROVE");
+    assert_eq!(w.todo(), ["run checks"]);
+    w.run("pause change-a");
+    assert_eq!(w.todo(), ["idle"]);
+    assert_eq!(short(&w.run("resume change-a")), ["run checks"]);
+    w.run("done change-a checks pass");
+    assert_eq!(w.stage("change-a"), "merged");
+}
+
+#[test]
+fn a_pause_ends_a_watch_for_good() {
+    let w = World::new(&CONFIG.replace("- base: main", "- base: main\n- watch: auto"));
+    w.fake("checks", &check("pending"));
+    w.until_pr("change-a", "Change a");
+    assert!(w.job("change-a")["watch"].is_string());
+    w.fake("checks", &check("fail"));
+    w.run("watch");
+    w.write("jobs/change-a/watch/answers.json", r#"{"ci:CI/test":{"decision":"fix"}}"#);
+    assert_eq!(short(&w.run("done change-a judge")), ["spawn fix"]);
+    w.run("started change-a fix agent5");
+    assert_eq!(agents_to_stop(&w.run("pause change-a")), ["agent5"]);
+    assert_eq!((w.stage("change-a"), &w.job("change-a")["watch"]), ("paused".into(), &Value::Null));
+    assert!(w.try_run("done change-a fix").unwrap_err().contains("paused"));
+    assert!(w.try_run("watch change-a").is_err());
+    assert_eq!(short(&w.run("resume change-a")), ["idle"]);
+    let job = w.job("change-a");
+    assert_eq!((&job["stage"], &job["reason"], &job["watch"]), (&json!("needs-human"), &json!("pr"), &Value::Null));
+}
+
+#[test]
+fn a_stopped_job_keeps_its_work_and_never_comes_back() {
+    let config = CONFIG.to_string() + "\n## Tickets\n\n- source: github\n- label: go\n- update: yes\n";
+    let w = World::new(&config);
+    w.run("next");
+    w.fake("issues", r#"[{"number":3,"title":"Fix it","url":"https://github.com/acme/app/issues/3"}]"#);
+    w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"url":"https://github.com/acme/app/issues/3","title":"Fix it"}"#);
+    w.fake("issue-api", r#"{"title":"Fix it","author_association":"OWNER","body":"Please."}"#);
+    w.run("take");
+    let id = "fix-it";
+    w.intake(id);
+    w.plan(id, "src/a.txt");
+    w.build(id, "two");
+    w.review(id, 1, ["PASS"; 3]);
+    w.decide(id, "ESCALATE");
+    w.types("factory:approve", id);
+    assert_eq!(short(&w.run(&format!("approve {id}"))), ["run checks"]);
+
+    let next = w.run(&format!("stop {id}"));
+    assert_eq!(short(&next), ["idle"]);
+    let say = next["actions"][0]["text"].as_str().unwrap();
+    assert!(say.lines().count() <= 2, "{say}");
+    for left in [w.worktree(id).as_str(), "factory/fix-it", "pull/7", "acme/app#3", "/factory:run"] {
+        assert!(say.contains(left), "{left}: {say}");
+    }
+    let job = w.job(id);
+    assert_eq!((&job["stage"], &job["slot"], &job["note"]), (&json!("stopped"), &Value::Null, &json!("You stopped it while it waited for you.")));
+    assert_eq!(w.progress(id)["step"], Value::Null);
+    assert_eq!(w.sh("cat app/.claude/worktrees/fix-it/src/a.txt"), "two");
+    assert_eq!(w.sh("git -C app show factory/fix-it:src/a.txt; git -C fake/repo.git show factory/fix-it:src/a.txt"), "two\ntwo");
+    assert!(w.file("jobs/fix-it/spec.md").exists());
+    let calls = w.sh("cat fake/calls");
+    assert!(!calls.contains("close") && !calls.contains("pr merge"), "{calls}");
+    assert!(!w.try_run("state").unwrap().contains("fix-it: stopped"));
+
+    // Nothing brings it back, not even an approval.
+    w.types("factory:approve", id);
+    w.write("inbox/fix-it.md", "Go on.");
+    for command in ["approve", "answer", "rework", "watch", "pause", "resume", "stop"] {
+        assert!(w.try_run(&format!("{command} {id}")).is_err(), "{command}");
+    }
+    assert!(w.try_run("done fix-it checks pass").unwrap_err().contains("stopped"));
+    assert_eq!(w.todo(), ["idle"]);
+    assert_eq!(short(&w.run("intake")), ["idle"]);
+    assert_eq!(short(&w.run("take")), ["idle"]);
+    assert_eq!(w.stage(id), "stopped");
+
+    // Only the user's own command does the ticket again, as a new job.
+    assert_eq!(short(&w.run("add --ticket 3")), ["spawn intake"]);
+    assert_eq!((w.stage("fix-it-2"), w.stage(id)), ("intake".into(), "stopped".into()));
+    assert!(w.try_run("add --ticket 3").unwrap_err().contains("already has the job fix-it-2"));
+}
+
+#[test]
+fn the_app_pauses_resumes_and_stops() {
+    let w = World::new(CONFIG);
+    w.until_build("change-a", "Change a", "src/a.txt");
+    let p = factory_core::project::Project { root: w.dir.join("app") };
+    for (command, stage) in [("pause", "paused"), ("resume", "building"), ("stop", "stopped")] {
+        factory_core::project::request(&p, command, "change-a", "").unwrap();
+        w.run("next");
+        assert_eq!(w.stage("change-a"), stage);
+    }
+    // The factory doesn't pause or stop the PRs of others.
+    w.try_run("board add pr-9 title=T external=true pr=https://github.com/acme/app/pull/9").unwrap();
+    for stage in ["reviewed", "watched"] {
+        w.try_run(&format!("board stop pr-9 {stage}")).unwrap();
+        for command in ["pause", "resume", "stop"] {
+            assert!(w.try_run(&format!("{command} pr-9")).unwrap_err().contains("can't take"), "{stage} {command}");
+        }
+    }
+}
+
+#[test]
+fn a_job_that_was_paused_by_hand_can_go_on() {
+    let w = World::new(CONFIG);
+    w.until_build("change-a", "Change a", "src/a.txt");
+    w.try_run("board stop change-a paused").unwrap();
+    assert_eq!(w.todo(), ["idle"]);
+    assert_eq!(short(&w.run("resume change-a")), ["spawn build"]);
+    w.try_run("board add change-b title=T").unwrap();
+    w.try_run("board stop change-b paused").unwrap();
+    w.run("resume change-b");
+    assert_eq!((w.stage("change-b"), &w.job("change-b")["reason"]), ("needs-human".into(), &json!("problem")));
+}
+
+#[test]
+fn a_stopped_builder_gets_no_more_work_in_the_same_session() {
+    let w = World::new(CONFIG);
+    w.until_build("change-a", "Change a", "src/a.txt");
+    w.run("started change-a build agent1");
+    assert_eq!(short(&w.run("pause change-a")), ["stop-agent", "idle"]);
+    assert_eq!(short(&w.run("resume change-a")), ["spawn build"]);
+
+    // The same for a fix that was stopped with its watch.
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    for (n, end) in [(1, "watch change-a stop"), (2, "pause change-a")] {
+        w.fake("mergeable", "CONFLICTING");
+        assert_eq!(short(&w.run("watch change-a")), ["spawn fix"], "{end}");
+        w.run(&format!("started change-a fix fixer{n}"));
+        assert_eq!(agents_to_stop(&w.run(end)), [format!("fixer{n}")]);
+    }
+    w.run("resume change-a");
+    w.write("inbox/change-a.md", "Again.");
+    assert_eq!(short(&w.run("rework change-a")), ["spawn build"]);
+}
+
+#[test]
+fn an_unused_approval_does_not_survive_a_pause() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    w.types("factory:approve", "change-a");
+    w.run("pause change-a");
+    w.types("factory:approve", "change-a");
+    assert!(w.try_run("approve change-a").is_err());
+    w.run("resume change-a");
+    assert!(w.try_run("approve change-a").unwrap_err().contains("no sign that the user approved"));
+    w.types("factory:approve", "change-a");
+    assert_eq!(short(&w.run("approve change-a")), ["run checks"]);
+}

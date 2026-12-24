@@ -1,5 +1,7 @@
 //! What must follow from a result, and what may merge. No side effects, so that every case can be tested.
 
+use crate::board::ACTIVE;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Pass,
@@ -132,10 +134,11 @@ pub fn may_merge(f: &Facts) -> Vec<String> {
 
 /// The commands that make sense for a job now. The app shows a button for each.
 pub fn commands(stage: &str, reason: &str, external: bool, watched: bool, auto: bool) -> Vec<&'static str> {
-    match (external, stage) {
-        (true, "watching") => vec!["stop-watch"],
-        (true, "reviewed" | "watched") => vec!["review", "watch"],
-        (true, _) => vec![],
+    let mut can = match (external, stage) {
+        (true, "watching") => return vec!["stop-watch"],
+        (true, "reviewed" | "watched") => return vec!["review", "watch"],
+        (true, _) => return vec![],
+        (_, "paused") => return vec!["resume", "stop"],
         (_, "ready") => vec!["start"],
         (_, "queued") if auto => vec!["start"],
         (_, "needs-human") => match reason {
@@ -145,8 +148,12 @@ pub fn commands(stage: &str, reason: &str, external: bool, watched: bool, auto: 
             "review" => vec!["approve", "rework"],
             _ => vec!["rework"],
         },
-        _ => vec![],
-    }
+        (_, "queued") => vec![],
+        (_, stage) if ACTIVE.contains(&stage) => vec![],
+        _ => return vec![],
+    };
+    can.extend(["pause", "stop"]);
+    can
 }
 
 /// How far a watch is, for its problems.
@@ -293,6 +300,34 @@ mod tests {
         let stuck = Facts { stuck: true, verdicts: Some([Pass, Changes, Pass]), ..good() };
         assert!(!may_merge(&stuck).is_empty());
         assert!(may_merge(&Facts { user: true, ..stuck }).is_empty());
+    }
+
+    #[test]
+    fn commands_of_every_stage() {
+        let own = |stage: &str, reason: &str, watched: bool, auto: bool| commands(stage, reason, false, watched, auto).join(" ");
+        for stage in ACTIVE {
+            assert_eq!(own(stage, "", false, false), "pause stop", "{stage}");
+        }
+        for (stage, reason, watched, auto, can) in [
+            ("queued", "", false, false, "pause stop"),
+            ("queued", "", false, true, "start pause stop"),
+            ("ready", "", false, true, "start pause stop"),
+            ("needs-human", "input", false, false, "answer pause stop"),
+            ("needs-human", "pr", false, false, "approve rework watch pause stop"),
+            ("needs-human", "pr", true, false, "approve rework stop-watch pause stop"),
+            ("needs-human", "review", false, false, "approve rework pause stop"),
+            ("needs-human", "problem", false, false, "rework pause stop"),
+            ("paused", "", false, true, "resume stop"),
+            ("stopped", "", false, true, ""),
+            ("merged", "", false, false, ""),
+            ("nonsense", "", false, false, ""),
+        ] {
+            assert_eq!(own(stage, reason, watched, auto), can, "{stage} {reason}");
+        }
+        for stage in ACTIVE.iter().chain(&crate::board::RESTING).chain(&["watching"]) {
+            let can = commands(stage, "pr", true, false, false);
+            assert!(!can.iter().any(|c| ["pause", "resume", "stop"].contains(c)), "the factory didn't open it: {stage}");
+        }
     }
 
     #[test]

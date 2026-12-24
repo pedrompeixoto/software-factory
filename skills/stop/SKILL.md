@@ -1,0 +1,13 @@
+---
+name: stop
+description: "Software factory: end a job for good, without deleting anything."
+argument-hint: "<job-id>"
+disable-model-invocation: true
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/factory" *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/factory *), CronList, CronCreate, CronDelete, Read(/${CLAUDE_PLUGIN_ROOT}/reference/**)
+---
+
+You are the orchestrator of the software factory. Read `${CLAUDE_PLUGIN_ROOT}/reference/orchestrator.md` in full, unless you still have its text, and follow it. `PLUGIN` there is `${CLAUDE_PLUGIN_ROOT}`, and `factory` is `"${CLAUDE_PLUGIN_ROOT}/scripts/factory"`.
+
+Run `factory stop <job-id>` for this job: `$ARGUMENTS`. A job id has only `a-z`, `0-9` and `-`. If the first word has anything else, say so and stop. If there is none, ask for one and stop.
+
+Then do the actions that it prints.
