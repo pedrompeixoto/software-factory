@@ -1,0 +1,11 @@
+{
+  "description": "Notes which factory commands the user typed, and keeps the factory's own files and PRs from being changed around it.",
+  "hooks": {
+    "UserPromptExpansion": [
+      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/factory\" hook", "timeout": 10 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash|Write|Edit|NotebookEdit", "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/factory\" hook", "timeout": 10 }] }
+    ]
+  }
+}

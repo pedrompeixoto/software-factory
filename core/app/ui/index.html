@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software Factory</title>
+<!-- The logo is also in the header below and in assets/logo.svg. Change all three together. -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'><linearGradient id='logo-fill' x2='1' y2='1'><stop stop-color='%230891b2'/><stop offset='1' stop-color='%238b5cf6'/></linearGradient><path fill='url(%23logo-fill)' fill-rule='evenodd' d='M2 30V2H8V12L19 4V12L30 4V30ZM10 15L16 21L10 27H15L21 21L15 15Z'/></svg>">
+<style>
+  /* Dark only */
+  :root {
+    color-scheme: dark;
+    --bg: #0e0e10; --surface: #161618; --raised: #1f1f22; --border: #2a2a2e; --strong: #74747d;
+    --text: #ececef; --muted: #a3a3ab; --human: #f5a524; --focus: #7ab8ff; --done: #4ade80; --danger: #f87171;
+    font: 14px/1.45 system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 24px 28px 14px; }
+  h1 { font-size: 16px; margin: 0; }
+  header h1 { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; }
+  header svg { flex: none; }
+  #project { overflow-wrap: anywhere; white-space: pre-wrap; }
+  #status { color: var(--muted); }
+  #status.bad { color: var(--danger); }
+
+  #board { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; padding: 0 28px 28px; }
+  .col h2 { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 12px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
+  .col.alert h2 { color: var(--human); border-color: var(--human); }
+
+  .card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+  .card:hover { background: var(--raised); }
+  .card.needs-human { border-color: var(--human); }
+  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .title::after { content: ''; position: absolute; inset: 0; border-radius: 10px; cursor: pointer; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-top: 8px; }
+  .stage { padding: 1px 8px; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .stage.watched { border-color: var(--focus); border-radius: 10px; color: var(--focus); white-space: normal; }
+  time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .card time, .card .review { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
+  .sub { color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
+  .why { margin-top: 12px; overflow-wrap: anywhere; }
+  .why b { display: block; color: var(--human); }
+  .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; color: var(--muted); }
+  .links > * { min-width: 0; overflow-wrap: anywhere; }
+  .links a { position: relative; z-index: 1; color: var(--text); }
+  .links .with-icon { display: flex; gap: 6px; }
+  .ticket-icon { flex: none; width: 14px; height: 1lh; } /* one line high, so that it centers on the first line */
+
+  .bar { display: flex; align-items: center; gap: 4px; height: 6px; margin-top: 14px; }
+  .bar span { flex: 1; height: 3px; border-radius: 3px; background: #3a3a40; }
+  .bar .done { background: var(--muted); }
+  .bar .current { height: 6px; background: var(--focus); }
+  .needs-human .bar .current { background: var(--human); }
+
+  .round { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+  .review { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 50%; font-size: 11px; line-height: 1; }
+  .icon.running { border: 1px dashed var(--strong); color: var(--text); animation: pulse 1.6s ease-in-out infinite; }
+  .icon.pass { color: var(--done); border-color: transparent; background: #4ade802e; }
+  .icon.changes { color: var(--danger); border-color: transparent; border-radius: 5px; background: #f8717124; }
+
+  .card.merged { display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 9px 8px; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+  .card.merged:hover { background: var(--raised); }
+  .card.merged + .card:not(.merged) { margin-top: 12px; }
+  .merged .title { flex: 1; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  summary { color: var(--muted); padding: 9px 8px; cursor: pointer; }
+  summary:hover { color: var(--text); }
+  @keyframes pulse { 50% { opacity: .5; } }
+  @keyframes slide { from { transform: translateX(100%); } }
+
+  #empty { padding: 48px 28px; color: var(--muted); }
+
+  dialog { width: min(760px, 100%); max-width: none; height: 100vh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  dialog[open] { animation: slide .2s ease-out; }
+  dialog::backdrop { background: #0008; }
+  .panel { display: flex; flex-direction: column; height: 100%; }
+  .panel-head { padding: 22px 28px 14px; }
+  .panel-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .panel-top h2 { font-size: 16px; margin: 0; max-height: 6em; overflow-y: auto; overflow-wrap: anywhere; }
+  .panel-top button { color: var(--muted); padding: 0 4px; }
+  .panel-top button:hover { color: var(--text); }
+  #facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; color: var(--muted); }
+  #facts > * { min-width: 0; overflow-wrap: anywhere; }
+  #facts .links { margin: 0; }
+  #files { display: flex; flex-wrap: wrap; gap: 4px 16px; max-height: 35vh; overflow-y: auto; padding: 4px 28px; border-bottom: 1px solid var(--border); }
+  #files > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  #files > div > span { color: var(--muted); font-size: 12px; font-weight: 600; }
+  #files button { color: var(--muted); padding: 6px 0; border-bottom: 2px solid transparent; }
+  #files button:hover { color: var(--text); }
+  #files button[aria-pressed=true] { color: var(--text); border-color: var(--focus); }
+  #doc { flex: 1; overflow: auto; padding: 18px 28px 44px; overflow-wrap: anywhere; }
+  #doc:focus-visible { outline-offset: -2px; }
+  #doc > :not(pre) { max-width: 70ch; }
+  #doc h1, #doc h2, #doc h3 { font-size: 15px; margin: 22px 0 6px; }
+  #doc h1 { font-size: 18px; margin-top: 4px; }
+  #doc p { margin: 8px 0; }
+  #doc ul { margin: 8px 0; padding-left: 20px; }
+  #doc pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
+  #doc :not(pre) > code { background: var(--raised); border-radius: 4px; padding: 1px 4px; }
+  .verdict { font-weight: 700; }
+  .verdict.good { color: var(--done); }
+  .verdict.bad { color: var(--danger); }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .actions:empty { display: none; }
+  .btn { position: relative; z-index: 1; padding: 5px 12px; border: 1px solid var(--strong); border-radius: 7px; background: var(--raised); font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .btn:hover:not(:disabled) { border-color: var(--text); }
+  .btn.main { background: var(--text); border-color: var(--text); color: var(--bg); }
+  .btn.main:hover:not(:disabled) { background: #fff; }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .sent { color: var(--focus); font-size: 13px; align-self: center; }
+  header .right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+  select, input, textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--strong); border-radius: 7px; padding: 6px 9px; width: 100%; }
+  header select { width: auto; max-width: 260px; background: var(--raised); font-weight: 600; }
+  textarea { min-height: 130px; resize: vertical; }
+  #notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 28px 16px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  #notice[hidden] { display: none; }
+  .form { display: flex; flex-direction: column; gap: 14px; flex: 1; overflow: auto; padding: 4px 28px 28px; }
+  .form h3 { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
+  .form label { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; gap: 4px 14px; }
+  .form label.wide { grid-template-columns: minmax(0, 1fr); }
+  .form small { grid-column: 2; color: var(--muted); }
+  .form label.wide small { grid-column: 1; }
+  .form textarea.code { min-height: 380px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .error { color: var(--danger); overflow-wrap: anywhere; }
+  .error:empty { display: none; }
+  .panel-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 14px 28px; border-top: 1px solid var(--border); }
+  dialog.small { width: min(520px, calc(100% - 32px)); height: auto; max-height: calc(100vh - 32px); margin: auto; border: 1px solid var(--border); border-radius: 12px; }
+  dialog.small .panel { height: auto; max-height: calc(100vh - 34px); }
+  dialog.small[open] { animation: none; }
+
+  @media (min-width: 1101px) and (max-width: 1350px) { /* six columns still fit, with less space around them */
+    #board { gap: 12px; }
+    .card:not(.merged) { padding: 12px; }
+  }
+  @media (max-width: 1100px) {
+    #board { grid-template-columns: minmax(0, 1fr); padding: 0 16px 16px; }
+    .col.none { display: none; }
+    .form label { grid-template-columns: minmax(0, 1fr); }
+    .form small { grid-column: 1; }
+    #notice { margin-left: 16px; margin-right: 16px; }
+    header, #empty, .panel-head, .panel-foot, .form, #files, #doc { padding-left: 16px; padding-right: 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .icon.running, dialog[open] { animation: none; }
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+      <linearGradient id="logo-fill" x2="1" y2="1">
+        <stop stop-color="#0891b2"/>
+        <stop offset="1" stop-color="#8b5cf6"/>
+      </linearGradient>
+      <path fill="url(#logo-fill)" fill-rule="evenodd" d="M2 30V2H8V12L19 4V12L30 4V30ZM10 15L16 21L10 27H15L21 21L15 15Z"/>
+    </svg>
+    Software Factory
+  </h1>
+  <select id="project" aria-label="Project" hidden></select>
+  <span id="status" role="status">Loading…</span>
+  <div class="right">
+    <button id="new" class="btn main">New job</button>
+    <button id="next" class="btn">Start next</button>
+    <button id="pr" class="btn">Outside PR</button>
+    <button id="settings" class="btn">Settings</button>
+  </div>
+</header>
+<div id="notice" role="status" hidden></div>
+<main>
+  <div id="board"></div>
+  <p id="empty" hidden></p>
+</main>
+<dialog id="dialog" aria-labelledby="job-title">
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-top"><h2 id="job-title"></h2><button id="close" autofocus>Close</button></div>
+      <div id="facts"></div>
+      <div id="actions" class="actions"></div>
+    </div>
+    <div id="files"></div>
+    <div id="doc"></div>
+  </div>
+</dialog>
+<dialog id="ask" class="small" aria-labelledby="ask-title">
+  <form class="panel" method="dialog">
+    <div class="panel-head"><div class="panel-top"><h2 id="ask-title"></h2></div></div>
+    <div id="ask-body" class="form"></div>
+    <div class="panel-foot">
+      <button id="ask-ok" class="btn main" type="submit"></button>
+      <button id="ask-cancel" class="btn" type="button">Cancel</button>
+      <span id="ask-error" class="error" role="alert"></span>
+    </div>
+  </form>
+</dialog>
+<dialog id="config" aria-labelledby="config-title">
+  <form class="panel" method="dialog">
+    <div class="panel-head"><div class="panel-top"><h2 id="config-title">Settings</h2><button id="config-close" type="button">Close</button></div></div>
+    <div id="config-body" class="form"></div>
+    <div class="panel-foot">
+      <button id="config-save" class="btn main" type="submit">Save</button>
+      <span id="config-error" class="error" role="alert"></span>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

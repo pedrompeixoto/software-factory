@@ -1,159 +1,3 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Software Factory</title>
-<!-- The logo is also in the header below and in assets/logo.svg. Change all three together. -->
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'><linearGradient id='logo-fill' x2='1' y2='1'><stop stop-color='%230891b2'/><stop offset='1' stop-color='%238b5cf6'/></linearGradient><path fill='url(%23logo-fill)' fill-rule='evenodd' d='M2 30V2H8V12L19 4V12L30 4V30ZM10 15L16 21L10 27H15L21 21L15 15Z'/></svg>">
-<style>
-  /* Dark only */
-  :root {
-    color-scheme: dark;
-    --bg: #0e0e10; --surface: #161618; --raised: #1f1f22; --border: #2a2a2e; --strong: #74747d;
-    --text: #ececef; --muted: #a3a3ab; --human: #f5a524; --focus: #7ab8ff; --done: #4ade80; --danger: #f87171;
-    font: 14px/1.45 system-ui, sans-serif;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
-  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
-  a { color: inherit; text-underline-offset: 3px; }
-  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
-  code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
-
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 24px 28px 14px; }
-  h1 { font-size: 16px; margin: 0; }
-  header h1 { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; }
-  header svg { flex: none; }
-  #project { overflow-wrap: anywhere; white-space: pre-wrap; }
-  #status { color: var(--muted); }
-  #status.bad { color: var(--danger); }
-
-  #board { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; padding: 0 28px 28px; }
-  .col h2 { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 12px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
-  .col.alert h2 { color: var(--human); border-color: var(--human); }
-
-  .card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
-  .card:hover { background: var(--raised); }
-  .card.needs-human { border-color: var(--human); }
-  .title { font-weight: 600; overflow-wrap: anywhere; }
-  .title::after { content: ''; position: absolute; inset: 0; border-radius: 10px; cursor: pointer; }
-  .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-top: 8px; }
-  .stage { padding: 1px 8px; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .tags { display: flex; flex-wrap: wrap; gap: 4px 6px; }
-  .stage.watched { border-color: var(--focus); border-radius: 10px; color: var(--focus); white-space: normal; }
-  time { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .card time, .card .review { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
-  .sub { color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
-  .why { margin-top: 12px; overflow-wrap: anywhere; }
-  .why b { display: block; color: var(--human); }
-  .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; color: var(--muted); }
-  .links > * { min-width: 0; overflow-wrap: anywhere; }
-  .links a { position: relative; z-index: 1; color: var(--text); }
-  .links .with-icon { display: flex; gap: 6px; }
-  .ticket-icon { flex: none; width: 14px; height: 1lh; } /* one line high, so that it centers on the first line */
-
-  .bar { display: flex; align-items: center; gap: 4px; height: 6px; margin-top: 14px; }
-  .bar span { flex: 1; height: 3px; border-radius: 3px; background: #3a3a40; }
-  .bar .done { background: var(--muted); }
-  .bar .current { height: 6px; background: var(--focus); }
-  .needs-human .bar .current { background: var(--human); }
-
-  .round { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 12px; color: var(--muted); font-size: 12px; }
-  .review { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 50%; font-size: 11px; line-height: 1; }
-  .icon.running { border: 1px dashed var(--strong); color: var(--text); animation: pulse 1.6s ease-in-out infinite; }
-  .icon.pass { color: var(--done); border-color: transparent; background: #4ade802e; }
-  .icon.changes { color: var(--danger); border-color: transparent; border-radius: 5px; background: #f8717124; }
-
-  .card.merged { display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 9px 8px; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
-  .card.merged:hover { background: var(--raised); }
-  .card.merged + .card:not(.merged) { margin-top: 12px; }
-  .merged .title { flex: 1; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  summary { color: var(--muted); padding: 9px 8px; cursor: pointer; }
-  summary:hover { color: var(--text); }
-  @keyframes pulse { 50% { opacity: .5; } }
-  @keyframes slide { from { transform: translateX(100%); } }
-
-  #empty { padding: 48px 28px; color: var(--muted); }
-
-  dialog { width: min(760px, 100%); max-width: none; height: 100vh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--border); background: var(--surface); color: var(--text); }
-  dialog[open] { animation: slide .2s ease-out; }
-  dialog::backdrop { background: #0008; }
-  .panel { display: flex; flex-direction: column; height: 100%; }
-  .panel-head { padding: 22px 28px 14px; }
-  .panel-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-  .panel-top h2 { font-size: 16px; margin: 0; max-height: 6em; overflow-y: auto; overflow-wrap: anywhere; }
-  .panel-top button { color: var(--muted); padding: 0 4px; }
-  .panel-top button:hover { color: var(--text); }
-  #facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; color: var(--muted); }
-  #facts > * { min-width: 0; overflow-wrap: anywhere; }
-  #facts .links { margin: 0; }
-  #files { display: flex; flex-wrap: wrap; gap: 4px 16px; max-height: 35vh; overflow-y: auto; padding: 4px 28px; border-bottom: 1px solid var(--border); }
-  #files > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-  #files > div > span { color: var(--muted); font-size: 12px; font-weight: 600; }
-  #files button { color: var(--muted); padding: 6px 0; border-bottom: 2px solid transparent; }
-  #files button:hover { color: var(--text); }
-  #files button[aria-pressed=true] { color: var(--text); border-color: var(--focus); }
-  #doc { flex: 1; overflow: auto; padding: 18px 28px 44px; overflow-wrap: anywhere; }
-  #doc:focus-visible { outline-offset: -2px; }
-  #doc > :not(pre) { max-width: 70ch; }
-  #doc h1, #doc h2, #doc h3 { font-size: 15px; margin: 22px 0 6px; }
-  #doc h1 { font-size: 18px; margin-top: 4px; }
-  #doc p { margin: 8px 0; }
-  #doc ul { margin: 8px 0; padding-left: 20px; }
-  #doc pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
-  #doc :not(pre) > code { background: var(--raised); border-radius: 4px; padding: 1px 4px; }
-  .verdict { font-weight: 700; }
-  .verdict.good { color: var(--done); }
-  .verdict.bad { color: var(--danger); }
-
-  @media (min-width: 1101px) and (max-width: 1350px) { /* six columns still fit, with less space around them */
-    #board { gap: 12px; }
-    .card:not(.merged) { padding: 12px; }
-  }
-  @media (max-width: 1100px) {
-    #board { grid-template-columns: minmax(0, 1fr); padding: 0 16px 16px; }
-    .col.none { display: none; }
-    header, #empty, .panel-head, #files, #doc { padding-left: 16px; padding-right: 16px; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .icon.running, dialog[open] { animation: none; }
-    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
-  }
-</style>
-</head>
-<body>
-<header>
-  <h1>
-    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
-      <linearGradient id="logo-fill" x2="1" y2="1">
-        <stop stop-color="#0891b2"/>
-        <stop offset="1" stop-color="#8b5cf6"/>
-      </linearGradient>
-      <path fill="url(#logo-fill)" fill-rule="evenodd" d="M2 30V2H8V12L19 4V12L30 4V30ZM10 15L16 21L10 27H15L21 21L15 15Z"/>
-    </svg>
-    Software Factory
-  </h1>
-  <span id="project" hidden></span>
-  <span id="status" role="status">Loading…</span>
-</header>
-<main>
-  <div id="board"></div>
-  <p id="empty" hidden>No jobs yet. Start one with <code>/factory:run &lt;description&gt;</code>.</p>
-</main>
-<dialog id="dialog" aria-labelledby="job-title">
-  <div class="panel">
-    <div class="panel-head">
-      <div class="panel-top"><h2 id="job-title"></h2><button id="close" autofocus>Close</button></div>
-      <div id="facts"></div>
-    </div>
-    <div id="files"></div>
-    <div id="doc"></div>
-  </div>
-</dialog>
-
-<script>
 const STAGES = [
   ['queued', 'Queued'], ['intake', 'Intake'], ['ready', 'Ready'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
   ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'], ['reviewed', 'Reviewed'],
@@ -219,28 +63,58 @@ function ticketIcon(url) {
 
 const stageName = (job) => STAGES.find(([stage]) => stage === job.stage)?.[1] ?? job.stage
 
-const get = async (path) => {
-  const res = await fetch(path, { cache: 'no-store' })
-  if (!res.ok) throw new Error(`${path}: ${res.status}`)
-  return res.text()
-}
+/** Asks the app's Rust side. It only knows the projects on its list. */
+const call = (command, args) => window.__TAURI__.core.invoke(command, args)
+const inProject = (command, args) => call(command, { root, ...args })
 
 // ---- Board ---------------------------------------------------------------
 
 let jobs = []
 let lastBoard = ''
-let project = '' // the project's folder name, if start.sh wrote it
+let root = '' // the folder of the project that is shown
+let project = '' // its name
+let picked = 0 // when `factory app` last chose a project
+let connected = false
+let requests = [] // sent, and not yet taken by the session
 let waiting = 0
 
 function renderTitle() {
   document.title = `${waiting ? `(${waiting}) ` : ''}${project ? `${project} · ` : ''}Software Factory`
 }
 
-async function loadProject() {
-  try { project = (await get('name')).trim() } catch { return }
-  $('project').textContent = project
-  $('project').hidden = !project
-  renderTitle()
+/** Fills the list of projects, and follows `factory app`, which chooses one. */
+async function loadProjects() {
+  const all = await call('projects')
+  const known = all.projects.some((p) => p.root === root)
+  if (!known || all.at > picked) {
+    const next = all.projects.find((p) => p.root === all.selected) ?? all.projects.find((p) => p.there) ?? all.projects[0]
+    picked = all.at ?? 0
+    if (next && next.root !== root) show(next.root)
+    if (!next) root = ''
+  }
+  const list = JSON.stringify([all.projects, root])
+  const select = $('project')
+  if (select.dataset.list === list || document.activeElement === select && known) return
+  select.dataset.list = list
+  select.hidden = !all.projects.length
+  select.replaceChildren(...all.projects.map((p) => {
+    const more = !p.there ? ' (gone)' : p.waiting && p.root !== root ? ` (${p.waiting})` : ''
+    return el('option', { value: p.root, textContent: p.name + more, title: p.root, selected: p.root === root })
+  }))
+  project = all.projects.find((p) => p.root === root)?.name ?? ''
+}
+
+function show(next) {
+  root = next
+  lastBoard = ''
+  jobs = []
+  if ($('dialog').open) $('dialog').close()
+}
+
+$('project').onchange = (e) => {
+  show(e.target.value)
+  e.target.dataset.list = ''
+  poll()
 }
 
 /** The number of steps done, and if the next one is where the job is now. */
@@ -317,7 +191,7 @@ function updateAges() {
 /** The ticket and the PR, or null without either. Only https:// addresses become links. The ticket's icon is optional. */
 function links(job, withIcon = false) {
   const link = (key, href, textContent) => {
-    const a = el('a', { href, target: '_blank', rel: 'noopener', textContent })
+    const a = el('a', { href, textContent })
     a.dataset.key = key
     a.dataset.job = job.id
     return a
@@ -349,7 +223,7 @@ function card(job) {
   const title = el('button', { className: 'title', textContent: name, title: merged ? name : '' })
   title.dataset.key = 'title'
   title.dataset.job = job.id
-  const node = el('article', { className: `card ${job.stage}`, onclick: (e) => e.target.closest('a') || openJob(job.id) }, title)
+  const node = el('article', { className: `card ${job.stage}`, onclick: (e) => e.target.closest('a, .btn') || openJob(job.id) }, title)
   node.style.viewTransitionName = `job-${job.id}`
   if (merged) {
     node.append(age(job) ?? '')
@@ -364,6 +238,7 @@ function card(job) {
   }
   if (REVIEW_OVER.includes(job.stage) && job.note) node.append(el('div', { className: 'sub', textContent: job.note }))
   node.append(links(job, true) ?? '')
+  if (ON_CARD.includes(job.stage)) node.append(el('div', { className: 'actions' }, ...buttons(job)))
   return node
 }
 
@@ -403,9 +278,23 @@ function renderBoard() {
 async function poll() {
   updateAges()
   try {
-    const text = await get('board.json')
+    await loadProjects()
+    const from = root
+    $('empty').textContent = root ? 'No jobs yet. Start one with New job.' : 'No projects yet. Type /factory:init in Claude Code to add one.'
+    for (const id of ['new', 'next', 'pr', 'settings']) $(id).disabled = !root
+    if (!root) {
+      $('board').replaceChildren()
+      $('empty').hidden = false
+      $('status').textContent = ''
+      return
+    }
+    const data = await inProject('load')
+    if (from !== root) return // the user chose another project meanwhile
+    ;({ connected, requests } = data)
+    showNotice(data)
+    const text = JSON.stringify([data.jobs, requests])
     if (text !== lastBoard) {
-      jobs = JSON.parse(text).jobs ?? [] // a half-written file throws here: keep the last board
+      jobs = data.jobs
       const first = !lastBoard
       lastBoard = text
       if (first || !document.startViewTransition || $('dialog').open) renderBoard()
@@ -418,11 +307,192 @@ async function poll() {
     renderTitle()
     if ($('dialog').open) await loadFiles()
   } catch (e) {
-    if (e instanceof SyntaxError) return
     $('status').className = 'bad'
-    $('status').textContent = "Can't read board.json. Is the server running?"
+    $('status').textContent = String(e.message ?? e)
+    if (/gone/.test($('status').textContent)) {
+      $('status').append(' ', el('button', { className: 'btn', textContent: 'Remove from the list', onclick: () => inProject('forget').then(poll) }))
+    }
+    if (!lastBoard) $('board').replaceChildren()
   }
 }
+
+// ---- What the user can do --------------------------------------------------
+
+const ON_CARD = ['needs-human', 'ready', 'queued', 'watching']
+const DO = {
+  approve: { name: 'Approve', main: true, title: 'Merge this job?', ok: 'Approve and merge', text: 'The factory merges the base branch in, runs the checks again, and then merges the PR.' },
+  answer: { name: 'Answer', main: true, title: 'Answer the questions', ok: 'Send', words: 'Your answer', questions: true },
+  rework: { name: 'Rework', title: 'What should change?', ok: 'Send back', words: 'Your feedback for the builder' },
+  start: { name: 'Start', main: true, title: 'Start this job?', ok: 'Start', text: 'It is planned, built and reviewed.' },
+  watch: { name: 'Watch', title: 'Watch this PR?', ok: 'Watch', text: 'For 2 hours, the factory fixes failed checks, conflicts and clear comments, pushes the fixes, and replies from your account.' },
+  'stop-watch': { name: 'Stop watching', title: 'Stop watching this PR?', ok: 'Stop watching', text: 'A fix that isn’t pushed yet is kept in a branch.' },
+  review: { name: 'Review again', title: 'Review this PR?', ok: 'Review', text: 'This may run its code on this computer. The result is posted on the PR from your account.' },
+}
+
+/** The buttons for a job, or that something was sent already. */
+function buttons(job) {
+  const number = job.pr?.split('/').at(-1)
+  const sent = requests.find((r) => r.target === job.id || job.external && r.target === number)
+  if (sent) return [el('span', { className: 'sent', textContent: `${DO[sent.command]?.name ?? 'Request'} sent` })]
+  return (job.commands ?? []).filter((c) => DO[c]).map((command) => {
+    const b = el('button', { type: 'button', className: `btn${DO[command].main ? ' main' : ''}`, textContent: DO[command].name, onclick: () => askFor(job, command) })
+    b.dataset.key = `do-${command}`
+    b.dataset.job = job.id
+    return b
+  })
+}
+
+let submit = null
+
+/** Opens the small dialog. `send` gets the fields by name, and what it throws is shown. */
+function ask({ title, ok, body, send }) {
+  $('ask-title').textContent = title
+  $('ask-ok').textContent = ok
+  $('ask-ok').disabled = false
+  $('ask-error').textContent = ''
+  $('ask-body').replaceChildren(...body)
+  submit = send
+  $('ask').showModal()
+  ;($('ask-body').querySelector('input, textarea') ?? $('ask-ok')).focus()
+}
+
+const field = (name, label, node, hint) => el('label', { className: 'wide' }, el('span', { textContent: label }), Object.assign(node, { name }), hint ? el('small', { textContent: hint }) : null)
+
+async function askFor(job, command) {
+  const { title, ok, text, words, questions } = DO[command]
+  const body = [el('div', { className: 'sub', textContent: job.title || job.id })]
+  if (questions) {
+    const intake = (await inProject('files', { id: job.id }).catch(() => ({})))['intake.md'] ?? ''
+    const part = intake.split(/^## Questions\s*$/m)[1]?.split(/^## /m)[0]
+    if (part) body.push(el('div', {}, ...markdown(part)))
+  }
+  if (text) body.push(el('div', { textContent: job.external && command === 'watch' ? `${text} This may run its code on this computer. The factory never merges it.` : text }))
+  if (job.reason === 'review' && command === 'approve') body.push(el('div', { className: 'error', textContent: 'A reviewer still asks for changes. This merges it anyway.' }))
+  if (words) body.push(field('words', words, el('textarea')))
+  ask({ title, ok, body, send: (f) => inProject('act', { command, target: job.id, words: f.words ?? '' }) })
+}
+
+$('ask').querySelector('form').onsubmit = async (e) => {
+  e.preventDefault()
+  $('ask-ok').disabled = true
+  try {
+    await submit(Object.fromEntries(new FormData(e.target)))
+    $('ask').close()
+    poll()
+  } catch (error) {
+    $('ask-error').textContent = String(error.message ?? error)
+  }
+  $('ask-ok').disabled = false
+}
+$('ask-cancel').onclick = () => $('ask').close()
+
+$('new').onclick = () => ask({
+  title: 'New job', ok: 'Create',
+  body: [field('title', 'Title', el('input', { maxLength: 200, autocomplete: 'off' })), field('words', 'What should change, and how will you see that it is done?', el('textarea'))],
+  send: (f) => inProject('act', { command: 'run', target: f.title, words: f.words }),
+})
+
+$('next').onclick = () => ask({
+  title: 'Start the next job?', ok: 'Start', body: [el('div', { textContent: 'It takes the first open line of .factory/backlog.md, after it looked for new tickets.' })],
+  send: () => inProject('act', { command: 'next', target: '', words: '' }),
+})
+
+$('pr').onclick = () => ask({
+  title: 'A PR that the factory didn’t open', ok: 'Go on',
+  body: [
+    field('pr', 'Number or link', el('input', { autocomplete: 'off' })),
+    field('command', 'What to do', el('select', {}, el('option', { value: 'review-pr', textContent: 'Review it, and post the result' }), el('option', { value: 'watch-pr', textContent: 'Watch it: fix checks, conflicts and comments' }))),
+    el('div', { textContent: 'Both may run its code on this computer, and post from your account. The factory never merges it.' }),
+  ],
+  send: (f) => inProject('act', { command: f.command, target: f.pr, words: '' }),
+})
+
+let noticeText = ''
+
+/** Says what happens to requests, and what is missing. */
+function showNotice({ ready }) {
+  const wait = requests.length
+  const say = !ready ? 'This project has no settings yet. Type /factory:init in Claude Code.'
+    : connected ? (wait ? 'Sent. The Claude Code session is picking it up.' : '')
+      : wait ? `No Claude Code session is connected, so ${wait === 1 ? '1 request waits' : `${wait} requests wait`}.` : 'No Claude Code session is connected. What you do here waits until one is.'
+  if (say === noticeText) return
+  noticeText = say
+  $('notice').hidden = !say
+  const button = el('button', { className: 'btn', textContent: 'Open a session' })
+  button.onclick = async () => {
+    try { await inProject('open_session') } catch (e) { $('notice').append(el('span', { className: 'error', textContent: String(e.message ?? e) })) }
+  }
+  $('notice').replaceChildren(el('span', { textContent: say }), ...(ready && !connected ? [button] : []))
+}
+
+// ---- Settings --------------------------------------------------------------
+
+const MODELS = ['default', 'opus', 'sonnet', 'haiku', 'fable']
+const FIELDS = {
+  'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge low-risk jobs with nobody looking.'],
+  'Settings base': ['Base branch', null, 'Jobs start from it and merge into it.'],
+  'Settings parallel': ['Jobs at once', ['1', '2', '3']],
+  'Settings watch': ['Watch', ['ask', 'auto'], 'auto: the factory watches every PR that waits, by itself.'],
+  'Tickets source': ['Source', null, 'none, github, or the name of an MCP server such as linear.'],
+  'Tickets project': ['Project', null, 'For GitHub: owner/repo, or empty for this repo.'],
+  'Tickets label': ['Label', null, 'Automatic intake takes only tickets with it.'],
+  'Tickets intake': ['Look every', null, 'Such as 15m, 1h or 1d, or off.'],
+  'Tickets update': ['Change tickets', ['no', 'yes'], 'yes: the factory moves tickets on, and closes them.'],
+}
+const HEADINGS = { Settings: 'Jobs', Models: 'Model of each agent', Tickets: 'Tickets' }
+let config = null // as it was opened
+
+$('settings').onclick = async () => {
+  $('config-error').textContent = ''
+  $('config-body').replaceChildren()
+  $('config-save').disabled = true
+  $('config').showModal()
+  try {
+    config = await inProject('settings')
+    config.root = root
+  } catch (e) {
+    $('config-error').textContent = String(e.message ?? e)
+    return
+  }
+  $('config-save').disabled = false
+  const out = []
+  let section = ''
+  for (const f of config.fields) {
+    if (f.section !== section) out.push(el('h3', { textContent: HEADINGS[section = f.section] }))
+    const [label, options, hint] = f.section === 'Models' ? [f.key, MODELS] : FIELDS[`${f.section} ${f.key}`]
+    const name = `${f.section} ${f.key}`
+    const node = options ? el('select', { name }, ...options.map((o) => el('option', { value: o, textContent: o, selected: o === f.value }))) : el('input', { name, value: f.value, autocomplete: 'off', spellcheck: false })
+    const wrong = f.ignored ? `The file says “${f.ignored}”, which isn’t valid, so “${f.value}” counts.` : hint
+    out.push(el('label', {}, el('span', { textContent: label }), node, wrong ? el('small', { textContent: wrong }) : null))
+  }
+  const all = el('textarea', { className: 'code', name: 'text', value: config.text, spellcheck: false })
+  out.push(el('h3', { textContent: 'The rest: checks, setup, rules and what always needs you' }), field('text', '.claude/factory.md', all, 'The fields above win over the same lines here. Commit the file afterwards, so that your team has it too.'))
+  $('config-body').replaceChildren(...out)
+}
+
+$('config').querySelector('form').onsubmit = async (e) => {
+  e.preventDefault()
+  const form = new FormData(e.target)
+  // Only what was changed, so that the file keeps its lines.
+  const changes = config.fields.filter((f) => form.get(`${f.section} ${f.key}`) !== f.value).map((f) => [f.section, f.key, form.get(`${f.section} ${f.key}`)])
+  const words = form.get('text').replaceAll('\r\n', '\n')
+  try {
+    await call('save_settings', { root: config.root, before: config.text, words, changes })
+    $('config').close()
+    poll()
+  } catch (error) {
+    $('config-error').textContent = String(error.message ?? error)
+  }
+}
+$('config-close').onclick = () => $('config').close()
+
+// Links open in the user's browser, never in this window.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a')
+  if (!a) return
+  e.preventDefault()
+  if (isHttps(a.href)) call('open_url', { url: a.href })
+})
 
 // ---- Job files -----------------------------------------------------------
 
@@ -432,7 +502,7 @@ const pathsOf = (job) => [
   ['Comment', 'comment.md'], ['Pull request', 'pr.md'],
   ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Build', 'build.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
-  ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'],
+  ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Log', 'log.jsonl'],
 ]
 
 /** Replaces the content of a part of the panel. Focus stays on the same item, or goes to Close if that is gone. */
@@ -444,11 +514,12 @@ function replaceInPanel(parent, ...nodes) {
 }
 
 function showFacts(job) {
-  const facts = JSON.stringify([job.stage, job.watch, job.ticket, job.pr, job.branch])
+  const facts = JSON.stringify([job.stage, job.watch, job.ticket, job.pr, job.branch, job.commands, requests])
   if (facts === open.facts) return
   open.facts = facts
   replaceInPanel($('facts'), tags(job), links(job) ?? '',
     job.branch ? el('span', { className: 'mono', textContent: job.branch }) : '')
+  replaceInPanel($('actions'), ...buttons(job))
 }
 
 /** One button for each file, with the reviews of a round in a group. */
@@ -477,6 +548,7 @@ function openJob(id) {
   open = { id, file: null, text: null, files: '', facts: '' }
   $('job-title').textContent = jobs.find((j) => j.id === id)?.title || id
   $('facts').replaceChildren()
+  $('actions').replaceChildren()
   $('files').replaceChildren()
   $('doc').replaceChildren(el('p', { textContent: 'Loading…' }))
   $('dialog').showModal()
@@ -488,10 +560,8 @@ async function loadFiles() {
   const job = jobs.find((j) => j.id === current?.id)
   if (!job) return
   showFacts(job)
-  const base = `jobs/${encodeURIComponent(job.id)}/`
-  const found = (await Promise.all(pathsOf(job).map(async ([name, path, round]) => {
-    try { return { name, path, round, text: await get(base + path) } } catch { return null }
-  }))).filter(Boolean)
+  const all = await inProject('files', { id: job.id })
+  const found = pathsOf(job).filter(([, path]) => all[path] != null).map(([name, path, round]) => ({ name, path, round, text: all[path] }))
   if (open !== current) return
   if (!found.length) {
     $('doc').replaceChildren(el('p', { textContent: 'No files yet.' }))
@@ -507,7 +577,7 @@ async function loadFiles() {
   const id = shown.path + '\n' + shown.text
   if (id !== current.text) {
     current.text = id
-    $('doc').replaceChildren(...markdown(shown.text))
+    $('doc').replaceChildren(...(shown.path === 'log.jsonl' ? log(shown.text) : markdown(shown.text)))
   }
 }
 
@@ -519,6 +589,18 @@ $('dialog').onclose = () => {
   focusJob(id) // the browser can't, if the board was rendered again meanwhile
 }
 
+/** The job's log, one line for each entry. */
+function log(text) {
+  return [el('ul', {}, ...text.trim().split('\n').map((line) => {
+    let entry
+    try { entry = JSON.parse(line) } catch { return el('li', { textContent: line }) }
+    const { time, from, to, ...more } = entry
+    const what = to ? `${from ? `${from} → ` : ''}${to}` : ''
+    const rest = Object.entries(more).filter(([, v]) => v != null).map(([k, v]) => `${k}: ${v}`).join(', ')
+    return el('li', { textContent: `${new Date(time).toLocaleString()}  ${[what, rest].filter(Boolean).join(', ')}` })
+  }))]
+}
+
 // ---- Markdown: just what the job files use ---------------------------------
 
 function inline(text) {
@@ -526,7 +608,7 @@ function inline(text) {
     if (/^`.+`$/.test(part)) return el('code', { textContent: part.slice(1, -1) })
     if (/^\*\*.+\*\*$/.test(part)) return el('strong', { textContent: part.slice(2, -2) })
     const link = part.match(/^\[(.+)\]\((https?:.+)\)$/)
-    return link ? el('a', { href: link[2], target: '_blank', rel: 'noopener', textContent: link[1] }) : part
+    return link ? el('a', { href: link[2], textContent: link[1] }) : part
   })
 }
 
@@ -577,9 +659,5 @@ function markdown(source) {
   return out
 }
 
-loadProject()
 poll()
 setInterval(poll, 3000)
-</script>
-</body>
-</html>

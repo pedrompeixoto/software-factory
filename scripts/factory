@@ -1,0 +1,77 @@
+#!/bin/sh
+# Runs the `factory` program of this plugin's version. The first time, it downloads it and checks its SHA-256
+# against scripts/core.lock. In a checkout with a build in core/target/release, it runs that one.
+set -eu
+
+case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
+built=$here/../core/target/release
+if [ -x "$built/factory" ]; then
+  exec "$built/factory" "$@"
+fi
+
+lock=$here/core.lock
+version=
+while read -r sum name; do
+  [ "$sum" != version ] || version=$name
+done < "$lock"
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/software-factory/$version
+
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+
+# Downloads $1 to $2, and leaves nothing there if the sum is wrong.
+download() {
+  want=
+  while read -r sum name; do
+    [ "$name" != "$1" ] || want=$sum
+  done < "$lock"
+  [ -n "$want" ] || fail "There is no download of $1 for this version. To build it yourself: cd \"$here/../core\" && cargo build --release"
+  mkdir -p "$cache"
+  new=$(mktemp "$cache/download.XXXXXX")
+  trap 'rm -f "$new"' EXIT
+  trap 'exit 1' HUP INT TERM
+  curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 300 -o "$new" \
+    "https://github.com/pedrompeixoto/software-factory/releases/download/core-v$version/$1" || fail "Could not download $1. Try again when GitHub can be reached."
+  if command -v sha256sum >/dev/null; then got=$(sha256sum < "$new"); else got=$(shasum -a 256 < "$new"); fi
+  [ "${got%% *}" = "$want" ] || fail "The download of $1 has the wrong SHA-256, so it was deleted and not run."
+  chmod 755 "$new"
+  mv -f "$new" "$2"
+}
+
+target() {
+  case $(uname -s) in
+    Darwin) os=apple-darwin ;;
+    Linux) os=unknown-linux ;;
+    *) fail "The factory runs on macOS and Linux." ;;
+  esac
+  case $(uname -m) in
+    arm64 | aarch64) echo "aarch64-$os" ;;
+    x86_64 | amd64) echo "x86_64-$os" ;;
+    *) fail "There is no download for this kind of processor." ;;
+  esac
+}
+
+if [ ! -x "$cache/factory" ]; then
+  # A hook must never hold up the user's work.
+  [ "${1-}" != hook ] || exit 0
+  name=$(target)
+  download "factory-$name" "$cache/factory"
+fi
+
+if [ "${1-}" = app ]; then
+  if [ ! -d "$cache/app" ]; then
+    name=$(target)
+    download "factory-app-$name.tar.gz" "$cache/app.tar.gz"
+    rm -rf "$cache/app.new"
+    mkdir "$cache/app.new"
+    tar -xzf "$cache/app.tar.gz" -C "$cache/app.new"
+    mv "$cache/app.new" "$cache/app"
+    rm -f "$cache/app.tar.gz"
+  fi
+  if [ -d "$cache/app/Software Factory.app" ]; then
+    FACTORY_APP="$cache/app/Software Factory.app"
+  else
+    FACTORY_APP=$cache/app/factory-app
+  fi
+  export FACTORY_APP
+fi
+exec "$cache/factory" "$@"

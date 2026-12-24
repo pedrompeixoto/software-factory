@@ -1,6 +1,13 @@
 # A Rust core for the factory
 
-Status: proposal. Nothing here is built yet.
+Status: built, all five steps at once. This is the reasoning behind it, and the code is what counts. What turned out differently:
+
+- **The user's approval has proof.** A trial showed that the hook `UserPromptExpansion` gets the command and the job id when a person types `/factory:approve`. The core accepts only that, or a click in the app.
+- **The app has buttons and settings from the start.** A click leaves a request in `.factory/requests.json`. `factory wait`, which the session runs in the background, ends when there is one, and that wakes the session.
+- **`factory next` gives a `tell` only once.** All other actions are repeated until a result comes in.
+- **The builder writes the PR's text,** in `pull-request.md`, which saves a step.
+- **The session judges comments and failed checks,** with a file of questions and a file of answers. Everything else in a watch is code.
+- **A job that is stuck after 3 rounds can still be merged by the user,** as before.
 
 ## Summary
 

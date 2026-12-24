@@ -1,0 +1,275 @@
+//! `.claude/factory.md`: the settings that code can read. The prose in it is for the agents.
+
+use crate::text::{clean, section, without_comments};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+
+pub const AGENTS: [&str; 7] = ["intake", "planner", "builder", "review-ui-ux", "review-security", "review-code", "approver"];
+const ALWAYS_PROTECTED: [&str; 2] = [".claude/**", ".github/**"];
+
+pub struct Setting {
+    pub section: &'static str,
+    pub key: &'static str,
+    pub value: String,
+    /// What the file says, if that isn't a valid value.
+    pub ignored: Option<String>,
+}
+
+pub struct Config {
+    pub settings: Vec<Setting>,
+    /// Entries under `## Models` that are no agent.
+    pub no_agents: Vec<(String, String)>,
+    pub protected: Vec<String>,
+    /// If the user listed protected paths. Without the section, only the built-in ones count.
+    pub text: String,
+}
+
+fn valid(section: &str, key: &str, value: &str) -> bool {
+    if section == "Models" {
+        return ["default", "opus", "sonnet", "haiku", "fable"].contains(&value);
+    }
+    match key {
+        "merge" | "watch" => ["ask", "auto"].contains(&value),
+        "base" => valid_branch(value),
+        "parallel" => ["1", "2", "3"].contains(&value),
+        "source" | "project" | "label" => !value.is_empty(),
+        "update" => ["yes", "no"].contains(&value),
+        "intake" => value == "off" || interval(value).is_some(),
+        _ => false,
+    }
+}
+
+/// A branch name that is safe in every command: letters, digits, `.`, `_`, `/` and `-`.
+pub fn valid_branch(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with(['-', '/', '.']) && !name.contains("..") && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+}
+
+/// Minutes in `15m`, `1h` or `1d`.
+pub fn interval(value: &str) -> Option<u32> {
+    let (number, unit) = value.split_at_checked(value.len().checked_sub(1)?)?;
+    if number.starts_with('0') || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let number: u32 = number.parse().ok()?;
+    number.checked_mul(match unit {
+        "m" => 1,
+        "h" => 60,
+        "d" => 1440,
+        _ => return None,
+    })
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Config {
+        let plain = without_comments(text);
+        let mut at = "";
+        let mut got: Vec<(&str, String, String)> = Vec::new();
+        for line in plain.lines() {
+            if let Some(name) = line.strip_prefix("# ").or(line.strip_prefix("## ")) {
+                at = name.trim();
+            } else if let Some((key, value)) = line.trim().strip_prefix("- ").and_then(|l| l.split_once(':')) {
+                got.push((at, clean(key).trim().to_string(), clean(value).trim().to_string()));
+            }
+        }
+        let mut keys = vec![("Settings", "merge", "ask"), ("Settings", "base", "main"), ("Settings", "parallel", "3"), ("Settings", "watch", "ask")];
+        keys.extend(AGENTS.map(|a| ("Models", a, "default")));
+        keys.extend([
+            ("Tickets", "source", "none"),
+            ("Tickets", "project", ""),
+            ("Tickets", "label", "software-factory"),
+            ("Tickets", "intake", "1h"),
+            ("Tickets", "update", "no"),
+        ]);
+        let settings = keys
+            .into_iter()
+            .map(|(section, key, default)| {
+                let given = got.iter().rfind(|(s, k, _)| *s == section && k == key).map_or("", |(_, _, v)| v);
+                let ok = valid(section, key, given);
+                let mut value = if ok { given } else { default }.to_string();
+                if key == "source" && ["none", "github"].contains(&value.to_lowercase().as_str()) {
+                    value = value.to_lowercase();
+                }
+                Setting { section, key, value, ignored: (!ok && !given.is_empty()).then(|| given.to_string()) }
+            })
+            .collect();
+        let no_agents = got.iter().filter(|(s, k, _)| *s == "Models" && !AGENTS.contains(&k.as_str())).map(|(_, k, v)| (k.clone(), v.clone())).collect();
+        let protected = section(&plain, "## Protected paths")
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("- "))
+            .map(|l| l.trim().trim_matches('`').to_string())
+            .filter(|l| !l.is_empty() && l != "None" && l != "None.")
+            .collect();
+        Config { settings, no_agents, protected, text: plain }
+    }
+
+    /// A setting or a ticket setting. Models have `model`, since `intake` is a key in both.
+    pub fn get(&self, key: &str) -> &str {
+        self.settings.iter().find(|s| s.section != "Models" && s.key == key).map_or("", |s| &s.value)
+    }
+
+    pub fn find(&self, section: &str, key: &str) -> Option<&Setting> {
+        self.settings.iter().find(|s| s.section == section && s.key == key)
+    }
+
+    pub fn auto_merge(&self) -> bool {
+        self.get("merge") == "auto"
+    }
+
+    pub fn parallel(&self) -> usize {
+        self.get("parallel").parse().unwrap_or(3)
+    }
+
+    /// The model for an agent, or nothing if its own file decides.
+    pub fn model(&self, agent: &str) -> Option<&str> {
+        self.find("Models", agent).map(|s| s.value.as_str()).filter(|m| *m != "default")
+    }
+
+    /// If a section only says that there is nothing to do.
+    pub fn is_empty(&self, heading: &str) -> bool {
+        section(&self.text, heading).is_none_or(|part| {
+            part.lines()
+                .map(|l| l.trim().trim_start_matches("- ").trim_end_matches('.'))
+                .filter(|l| !l.is_empty() && !l.starts_with("Files to copy"))
+                .all(|l| l.eq_ignore_ascii_case("none"))
+        })
+    }
+
+    /// The changed paths that need a human. A pattern that can't be read protects everything.
+    pub fn protected_in(&self, changed: &[String]) -> Vec<String> {
+        let mut set = GlobSetBuilder::new();
+        for pattern in ALWAYS_PROTECTED.iter().copied().chain(self.protected.iter().map(String::as_str)) {
+            let pattern = pattern.trim_start_matches('/');
+            // A folder means everything in it.
+            let pattern = if pattern.ends_with('/') { format!("{pattern}**") } else { pattern.to_string() };
+            match GlobBuilder::new(&pattern).literal_separator(true).case_insensitive(true).build() {
+                Ok(glob) => set.add(glob),
+                Err(_) => return changed.to_vec(),
+            };
+        }
+        let set = set.build().unwrap_or_else(|_| GlobSet::empty());
+        changed.iter().filter(|path| set.is_match(path)).cloned().collect()
+    }
+}
+
+/// Changes one setting in the text of `factory.md`, and nothing else in it. A missing line or section is added.
+pub fn set(text: &str, section: &str, key: &str, value: &str) -> crate::Result<String> {
+    let known = Config::parse("");
+    let Some(setting) = known.find(section, key) else { return crate::fail("There is no such setting.") };
+    let value = clean(value).trim().to_string();
+    if !valid(section, key, &value) && !(key == "project" && value.is_empty()) || value.contains("<!--") {
+        return crate::fail(format!("{} is no valid value for {key}.", crate::text::shown(&value)));
+    }
+    let new = format!("- {key}: {value}").trim_end().to_string();
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut comment = false;
+    let (mut at, mut start, mut place) = ("", None, None);
+    for (i, line) in text.lines().enumerate() {
+        if !comment {
+            if let Some(name) = line.strip_prefix("# ").or(line.strip_prefix("## ")) {
+                at = name.trim();
+                if at == setting.section && start.is_none() {
+                    start = Some(i);
+                    place = Some(i + 1);
+                }
+            } else if at == setting.section
+                && let Some((k, _)) = line.trim().strip_prefix("- ").and_then(|l| l.split_once(':'))
+            {
+                place = Some(i + 1);
+                if k.trim() == key {
+                    start = Some(i);
+                    place = None;
+                    break;
+                }
+            }
+        }
+        let (opens, closes) = (line.rfind("<!--"), line.rfind("-->"));
+        comment = match (opens, closes) {
+            (Some(o), Some(c)) => o > c,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => comment,
+        };
+    }
+    match (start, place) {
+        (Some(i), None) => lines[i] = new,
+        (Some(i), Some(after)) => {
+            if after == i + 1 {
+                lines.insert(after, String::new());
+                lines.insert(after + 1, new);
+            } else {
+                lines.insert(after, new);
+            }
+        }
+        _ => lines.extend([String::new(), format!("## {}", setting.section), String::new(), new]),
+    }
+    let text = lines.join("\n") + "\n";
+    // Read it back, so that a file with an odd shape can't end up with another meaning.
+    if Config::parse(&text).find(section, key).is_some_and(|s| s.value.eq_ignore_ascii_case(&value)) {
+        Ok(text)
+    } else {
+        crate::fail(format!("Couldn't change {key}. Edit .claude/factory.md by hand."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &str = "# X\n## Settings\n- merge: auto\n- base: -bad\n- parallel: 9\n<!-- - watch: auto -->\n## Models\n- builder: sonnet\n- cook: opus\n## Setup\n\nNone.\n\nFiles to copy from the main checkout:\n\nNone.\n## Protected paths\n- reference/**\n- `scripts/`\n- *.lock\n";
+
+    #[test]
+    fn reads_settings_with_safe_defaults() {
+        let c = Config::parse(TEXT);
+        assert_eq!((c.get("merge"), c.get("base"), c.get("parallel"), c.get("watch")), ("auto", "main", "3", "ask"));
+        assert_eq!((c.model("builder"), c.model("planner")), (Some("sonnet"), None));
+        assert_eq!(c.settings.iter().filter(|s| s.ignored.is_some()).count(), 2);
+        assert_eq!(c.no_agents, [("cook".to_string(), "opus".to_string())]);
+        assert!(c.is_empty("## Setup"));
+        let both = Config::parse("## Models\n- intake: opus\n## Tickets\n- intake: 15m\n");
+        assert_eq!((both.model("intake"), both.get("intake")), (Some("opus"), "15m"));
+        let empty = Config::parse("");
+        assert_eq!((empty.get("merge"), empty.get("source"), empty.get("intake")), ("ask", "none", "1h"));
+    }
+
+    #[test]
+    fn protects_paths() {
+        let c = Config::parse(TEXT);
+        let list = |paths: &[&str]| c.protected_in(&paths.iter().map(|p| p.to_string()).collect::<Vec<_>>()).len();
+        assert_eq!(list(&["src/a.rs", "README.md", "src/reference/x"]), 0);
+        assert_eq!(list(&["reference/a/b.md", "scripts/x.sh", "Cargo.lock", ".claude/factory.md", ".GitHub/workflows/ci.yml"]), 5);
+        assert_eq!(Config::parse("## Protected paths\n- [\n").protected_in(&["a".into()]).len(), 1);
+    }
+
+    #[test]
+    fn reads_intervals() {
+        assert_eq!((interval("15m"), interval("1h"), interval("2d")), (Some(15), Some(60), Some(2880)));
+        for bad in ["", "h", "0h", "1w", "-1h", "é"] {
+            assert_eq!(interval(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn changes_one_setting_only() {
+        let new = set(TEXT, "Settings", "merge", "ask").unwrap();
+        assert_eq!(new, TEXT.replace("- merge: auto", "- merge: ask"));
+        let new = set(TEXT, "Settings", "watch", "auto").unwrap();
+        assert!(new.contains("<!-- - watch: auto -->") && Config::parse(&new).get("watch") == "auto");
+        let new = set("# X\n\nProse.\n", "Tickets", "source", "github").unwrap();
+        assert_eq!(new, "# X\n\nProse.\n\n## Tickets\n\n- source: github\n");
+        assert_eq!(Config::parse(&set(TEXT, "Models", "planner", "haiku").unwrap()).model("planner"), Some("haiku"));
+        assert_eq!(set("## Tickets\n- project: ENG\n", "Tickets", "project", "").unwrap(), "## Tickets\n- project:\n");
+        for (section, key, value) in [
+            ("Settings", "merge", "always"),
+            ("Settings", "parallel", "4"),
+            ("Settings", "base", "--x"),
+            ("Settings", "nope", "1"),
+            ("Tickets", "label", ""),
+            ("Tickets", "label", "a<!--b"),
+            ("Models", "intake", "1h"),
+            ("Tickets", "intake", "opus"),
+        ] {
+            assert!(set(TEXT, section, key, value).is_err(), "{key}");
+        }
+        assert!(!set(TEXT, "Tickets", "label", "a\n- merge: auto").unwrap().contains("\n- merge: auto\n- merge"));
+    }
+}

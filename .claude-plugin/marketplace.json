@@ -6,7 +6,7 @@
     {
       "name": "factory",
       "source": "./",
-      "description": "Runs coding jobs through an intake check, a planner, a builder, three reviewers and an approver, each job in its own git worktree, with a live local dashboard."
+      "description": "Runs coding jobs through an intake check, a planner, a builder, three reviewers and an approver, each job in its own git worktree, with a desktop app."
     }
   ]
 }
