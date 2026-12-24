@@ -58,6 +58,7 @@ The first command downloads the factory's program from this repo's releases to `
 - **Buttons:** Approve, Rework, Answer, Start, Watch and Review do the same as the commands. New job, Start next and Outside PR do the same as `/factory:run`, `/factory:next`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it.
 - **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
+- **It notifies you when a job needs you,** in any project on its list. This works only while the app is open, also when it is minimized. macOS asks for your permission first. To turn it off, use the notification settings of your system.
 - **It opens no port, and loads nothing from the network.** Links open in your browser.
 - **It is optional.** Every command works without it. On Linux it needs WebKitGTK, such as `sudo apt install libwebkit2gtk-4.1-0`.
 
