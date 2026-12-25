@@ -2,7 +2,7 @@
 
 What changed for users in each version. The release workflow copies a version's section into its GitHub release.
 
-## Unreleased
+## 0.7.0: Pause, resume and stop jobs (2026-12-25)
 
 ### New
 
