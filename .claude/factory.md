@@ -8,6 +8,7 @@ Every factory agent reads this file. Keep it short and true.
 - base: main
 - parallel: 3
 - watch: ask
+- next: auto
 
 ## Models
 
