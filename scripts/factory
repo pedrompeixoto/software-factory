@@ -1,6 +1,6 @@
 #!/bin/sh
-# Runs the `factory` program of this plugin's version. The first time, it downloads it and checks its SHA-256
-# against scripts/core.lock. In a checkout with a build in core/target/release, it runs that one.
+# Runs the `factory` program of the release that scripts/core.lock names. The first time, it downloads it and checks
+# its SHA-256 against that file. In a checkout with a build in core/target/release, it runs that one.
 set -eu
 
 case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
@@ -10,11 +10,11 @@ if [ -x "$built/factory" ]; then
 fi
 
 lock=$here/core.lock
-version=
+release=
 while read -r sum name; do
-  [ "$sum" != version ] || version=$name
+  [ "$sum" != release ] || release=$name
 done < "$lock"
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/software-factory/$version
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/software-factory/$release
 
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 
@@ -30,7 +30,7 @@ download() {
   trap 'rm -f "$new"' EXIT
   trap 'exit 1' HUP INT TERM
   curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 300 -o "$new" \
-    "https://github.com/pedrompeixoto/software-factory/releases/download/core-v$version/$1" || fail "Could not download $1. Try again when GitHub can be reached."
+    "https://github.com/pedrompeixoto/software-factory/releases/download/$release/$1" || fail "Could not download $1. Try again when GitHub can be reached."
   if command -v sha256sum >/dev/null; then got=$(sha256sum < "$new"); else got=$(shasum -a 256 < "$new"); fi
   [ "${got%% *}" = "$want" ] || fail "The download of $1 has the wrong SHA-256, so it was deleted and not run."
   chmod 755 "$new"
