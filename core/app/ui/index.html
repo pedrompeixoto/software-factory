@@ -45,6 +45,15 @@
   time { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .card time, .card .review { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
   .sub { color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
+  /* At most two lines: the step is cut, and the time or else the hint goes below it. A dot that starts a line is outside the box. */
+  .activity { overflow: hidden; margin-top: 12px; color: var(--muted); font-size: 12px; white-space: pre; }
+  .activity > div, .now { display: flex; flex-wrap: wrap; }
+  .activity > div { margin-left: -14px; }
+  .now { max-width: 100%; }
+  .now.quiet { flex-wrap: nowrap; }
+  .what { max-width: 100%; min-width: 0; padding-left: 14px; overflow: hidden; text-overflow: ellipsis; }
+  .part { flex: none; }
+  .dot { display: inline-block; width: 14px; text-align: center; }
   .why { margin-top: 12px; overflow-wrap: anywhere; }
   .why b { display: block; color: var(--human); }
   .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; color: var(--muted); }
@@ -102,6 +111,9 @@
   #doc h1 { font-size: 18px; margin-top: 4px; }
   #doc p { margin: 8px 0; }
   #doc ul { margin: 8px 0; padding-left: 20px; }
+  #doc .steps { padding: 0; list-style: none; }
+  .steps li { margin: 6px 0; }
+  .steps .at { margin-right: 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   #doc pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
   #doc :not(pre) > code { background: var(--raised); border-radius: 4px; padding: 1px 4px; }
   .verdict { font-weight: 700; }
@@ -189,7 +201,7 @@
       <div id="actions" class="actions"></div>
     </div>
     <div id="files"></div>
-    <div id="doc"></div>
+    <div id="doc" tabindex="0" role="region" aria-label="Content"></div>
   </div>
 </dialog>
 <dialog id="ask" class="small" aria-labelledby="ask-title">

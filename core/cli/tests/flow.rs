@@ -49,6 +49,7 @@ impl World {
             .env("FAKE", self.dir.join("fake"))
             .env("FACTORY_HOME", self.dir.join("home"))
             .env("HOME", &self.dir)
+            .env("CLAUDE_CONFIG_DIR", self.dir.join("claude"))
             .env("CLAUDE_CODE_SESSION_ID", &self.session)
             .env("CLAUDE_CODE_ENTRYPOINT", "cli")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -99,6 +100,21 @@ impl World {
     fn job(&self, id: &str) -> Value {
         let board: Value = serde_json::from_str(&fs::read_to_string(self.file("board.json")).unwrap()).unwrap();
         board["jobs"].as_array().unwrap().iter().find(|j| j["id"] == id).unwrap().clone()
+    }
+
+    /// Starts an agent for a step, which replies once with this model.
+    fn agent(&self, id: &str, step: &str, agent: &str, model: &str) {
+        self.run(&format!("started {id} {step} {agent}"));
+        let dir = self.dir.join("claude/projects/-app").join(&self.session).join("subagents");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("agent-{agent}.jsonl")), json!({ "type": "assistant", "message": { "model": model } }).to_string() + "\n").unwrap();
+    }
+
+    /// `agents.json` of a job, as "step: agent id model".
+    fn agents(&self, id: &str) -> Vec<String> {
+        let all: Value = serde_json::from_str(&fs::read_to_string(self.file(&format!("jobs/{id}/agents.json"))).unwrap()).unwrap();
+        let part = |e: &Value, name: &str| e[name].as_str().unwrap_or("-").to_string();
+        all.as_object().unwrap().iter().map(|(key, e)| format!("{key}: {} {} {}", part(e, "agent"), part(e, "id"), part(e, "model"))).collect()
     }
 
     fn stage(&self, id: &str) -> String {
@@ -209,6 +225,107 @@ fn a_job_goes_from_description_to_merge_in_new_sessions() {
     assert_eq!(w.sh("git -C fake/repo.git branch --list 'factory/*'; git -C app branch --list 'factory/*'"), "");
     let log = fs::read_to_string(w.file("jobs/change-a/log.jsonl")).unwrap();
     assert!(log.contains("the user's approval") && log.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()));
+}
+
+#[test]
+fn a_job_keeps_the_agent_and_model_of_each_step() {
+    let w = World::new(CONFIG);
+    let id = "change-a";
+    w.add("Change a");
+    w.agent(id, "intake", "i1", "m-intake");
+    w.intake(id);
+    w.agent(id, "plan", "p1", "m-plan");
+    w.plan(id, "src/a.txt");
+    w.agent(id, "build", "b1", "m-build");
+    assert!(w.agents(id).contains(&"build: builder b1 -".into()), "a running step has no model yet");
+    w.build(id, "two");
+    for (round, verdict) in [(1, "CHANGES"), (2, "PASS")] {
+        for name in ["ui-ux", "security", "code"] {
+            w.agent(id, &format!("review-{name}"), &format!("{name}{round}"), &format!("m-{name}"));
+        }
+        w.review(id, round, ["PASS", "PASS", verdict]);
+        if round == 1 {
+            // The same builder goes on, and may have another model now.
+            w.agent(id, "build", "b1", "m-fix");
+            w.build(id, "three");
+        }
+    }
+    w.agent(id, "approve", "a1", "m-approve");
+    w.decide(id, "ESCALATE");
+    fs::remove_dir_all(w.dir.join("claude")).unwrap();
+    w.types("factory:approve", id);
+    w.run(&format!("approve {id}"));
+    w.run(&format!("done {id} checks pass"));
+    assert_eq!(w.stage(id), "merged");
+    let expect = [
+        "intake: intake i1 m-intake",
+        "plan: planner p1 m-plan",
+        "build: builder b1 m-fix",
+        "round-1/review-ui-ux: review-ui-ux ui-ux1 m-ui-ux",
+        "round-1/review-security: review-security security1 m-security",
+        "round-1/review-code: review-code code1 m-code",
+        "round-2/review-ui-ux: review-ui-ux ui-ux2 m-ui-ux",
+        "round-2/review-security: review-security security2 m-security",
+        "round-2/review-code: review-code code2 m-code",
+        "approve: approver a1 m-approve",
+    ];
+    assert_eq!(w.agents(id), expect);
+}
+
+#[test]
+fn a_retry_or_a_rework_replaces_the_agents() {
+    let w = World::new(CONFIG);
+    let id = "change-a";
+    w.add("Change a");
+    w.agent(id, "intake", "i1", "m1");
+    w.write("jobs/change-a/intake.md", "Looks READY\n");
+    w.run("done change-a intake");
+    assert_eq!(w.agents(id), ["intake: intake i1 m1"]);
+    w.run("started change-a intake i2");
+    assert_eq!(w.agents(id), ["intake: intake i2 -"]);
+    w.intake(id);
+    w.plan(id, "src/a.txt");
+    w.build(id, "two");
+    w.agent(id, "review-code", "c1", "m1");
+    w.review(id, 1, ["PASS", "PASS", "CHANGES"]);
+    w.build(id, "three");
+    w.agent(id, "review-code", "c2", "m1");
+    w.review(id, 2, ["PASS"; 3]);
+    w.agent(id, "approve", "a1", "m1");
+    w.decide(id, "ESCALATE");
+    w.write("inbox/change-a.md", "Again.");
+    w.run("rework change-a");
+    w.agent(id, "build", "b2", "m2");
+    w.build(id, "four");
+    assert_eq!(w.stage(id), "reviewing");
+    assert_eq!(w.agents(id), ["intake: intake i2 -", "build: builder b2 m2"]);
+}
+
+#[test]
+fn agents_that_cannot_be_noted_stop_nothing() {
+    let w = World::new(CONFIG);
+    let id = "change-a";
+    w.add("Change a");
+    w.run("started change-a intake i1"); // it has no transcript
+    w.intake(id);
+    assert_eq!(w.agents(id), ["intake: intake i1 -"]);
+    for broken in ["{ \"intake\"", "[]"] {
+        w.write("jobs/change-a/agents.json", broken);
+        w.run("next");
+        w.run("started change-a plan p1");
+        assert_eq!(w.agents(id), ["plan: planner p1 -"], "it starts over");
+    }
+    w.write("jobs/change-a/agents.json", "{ \"plan\": 1, \"round-x\": null }");
+    w.plan(id, "src/a.txt");
+    // It can't be written at all.
+    fs::remove_file(w.file("jobs/change-a/agents.json")).unwrap();
+    fs::create_dir_all(w.file("jobs/change-a/agents.json/x")).unwrap();
+    w.run("started change-a build b1");
+    w.build(id, "two");
+    w.run("started change-a review-code c1");
+    w.review(id, 1, ["PASS"; 3]);
+    w.decide(id, "ESCALATE");
+    assert_eq!((w.stage(id), &w.job(id)["reason"]), ("needs-human".into(), &json!("pr")));
 }
 
 #[test]

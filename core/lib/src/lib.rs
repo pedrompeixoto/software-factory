@@ -1,11 +1,13 @@
 //! The rules and the state of the software factory. The `factory` command and the desktop app both use it.
 
+pub mod activity;
 pub mod board;
 pub mod config;
 pub mod engine;
 pub mod git;
 pub mod github;
 pub mod guard;
+pub mod models;
 pub mod project;
 pub mod review;
 pub mod rules;

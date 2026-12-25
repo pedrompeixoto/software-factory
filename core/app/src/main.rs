@@ -1,16 +1,20 @@
-//! The desktop app. Its interface can only ask for the board, the job files and the settings of a listed project, and
-//! leave requests for the Claude Code session that runs the factory there. It runs no command of its own on a project.
+//! The desktop app. Its interface can only ask for the board, the job files, the steps of a job's builder and the
+//! settings of a listed project, and leave requests for the Claude Code session that runs the factory there. The steps
+//! come from the builder's transcript in Claude Code's own folder. It runs no command of its own on a project.
+//! To show the model of an agent that is still running, it also reads that agent's transcript.
 //! A thread notifies the user when a job of any listed project needs them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use factory_core::activity::{self, Readers};
 use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
 use factory_core::text::clean;
-use factory_core::{Result, fail, github, rules, state};
+use factory_core::{Result, fail, github, models, rules, state, time};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 const FILES: [&str; 13] = [
@@ -28,6 +32,13 @@ const FILES: [&str; 13] = [
     "setup.md",
     "log.jsonl",
 ];
+
+/// What was read of the builders' transcripts. It stays in memory, so that a poll reads only new lines.
+static READERS: LazyLock<Mutex<Readers>> = LazyLock::new(|| Mutex::new(Readers::new(activity::claude_home())));
+
+fn readers() -> MutexGuard<'static, Readers> {
+    READERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn list() -> Result<Value> {
     project::read_json(&project::home()?.join("projects.json"), json!({}))
@@ -73,18 +84,35 @@ fn forget(root: &str) -> Result<()> {
     project::write_json(&project::home()?.join("projects.json"), &all)
 }
 
+/// What each builder that is at work does now, by job.
+fn builders(p: &Project, all: &Value) -> Value {
+    let mut readers = readers();
+    let mut out = json!({});
+    for job in board::jobs(all) {
+        let id = text(job, "id");
+        let Some(agent) = activity::at_work(p, job) else { continue };
+        let Some(reader) = readers.read(p, id, &agent) else { continue };
+        let Some(start) = reader.start() else { continue };
+        let step = reader.last().filter(|s| s.time >= start).map(|s| s.json());
+        out[id] = json!({ "start": time::format(start), "last": reader.last().map(|s| time::format(s.time)), "step": step });
+    }
+    out
+}
+
+/// `builders` isn't part of the jobs, since the interface draws the board again when those change.
 #[tauri::command(async)]
 fn load(root: &str) -> Result<Value> {
     let p = open(root)?;
     let mut all = p.board()?;
+    let builders = builders(&p, &all);
     for job in all["jobs"].as_array_mut().into_iter().flatten() {
         let can = rules::commands(text(job, "stage"), text(job, "reason"), job["external"] == true, !job["watch"].is_null(), job["auto"] == true);
         job["commands"] = json!(can);
     }
-    Ok(json!({ "jobs": all["jobs"], "connected": state::listening(&p), "requests": project::requests(&p)?, "ready": p.config_path().exists() }))
+    Ok(json!({ "jobs": all["jobs"], "builders": builders, "connected": state::listening(&p), "requests": project::requests(&p)?, "ready": p.config_path().exists() }))
 }
 
-/// The files of one job, by name.
+/// The files of one job, by name, and the steps of its builder.
 #[tauri::command(async)]
 fn files(root: &str, id: &str) -> Result<Value> {
     let p = open(root)?;
@@ -98,6 +126,18 @@ fn files(root: &str, id: &str) -> Result<Value> {
         if let Some(words) = p.read(id, &name) {
             out[name] = json!(words);
         }
+    }
+    if let Some(agent) = activity::builder(&p, id) {
+        let mut readers = readers();
+        let steps: Vec<String> = readers.read(&p, id, &agent).into_iter().flat_map(|r| r.steps()).map(|s| s.json().to_string()).collect();
+        if !steps.is_empty() {
+            out["steps"] = json!(steps.join("\n")); // not a file: it is never written to disk
+        }
+    }
+    // The model of a running step isn't in the file yet. Only the `factory` command writes it.
+    if let Some(mut agents) = p.read(id, "agents.json").and_then(|t| models::entries(&t)) {
+        models::fill(&mut agents, None);
+        out["agents.json"] = json!(Value::Object(agents).to_string());
     }
     Ok(out)
 }
@@ -432,7 +472,10 @@ mod tests {
         let root = dir.join("shop");
         std::fs::create_dir_all(root.join(".claude")).unwrap();
         // The other tests read the environment only through std, which has a lock for it.
-        unsafe { std::env::set_var("FACTORY_HOME", dir.join("home")) };
+        unsafe {
+            std::env::set_var("FACTORY_HOME", dir.join("home"));
+            std::env::set_var("CLAUDE_CONFIG_DIR", dir.join("claude"));
+        }
         let p = Project { root: root.clone() };
         for args in [&["init", "-q"][..], &["remote", "add", "origin", "https://github.com/acme/shop.git"]] {
             factory_core::git::out(&root, args).unwrap();
@@ -473,6 +516,47 @@ mod tests {
         p.save("a", "spec.md", "Hi").unwrap();
         assert_eq!(files(name, "a").unwrap(), json!({ "spec.md": "Hi", "log.jsonl": p.read("a", "log.jsonl") }));
         assert!(files(name, "../../.claude").is_err());
+
+        p.change("start", "a", "building", &[]).unwrap();
+        let builder = json!({ "agent": "a1", "session": "s1" });
+        p.save_run("a", &json!({ "step": "build", "agents": { "build": builder, "builder": builder } })).unwrap();
+        assert_eq!(load(name).unwrap()["builders"], json!({}), "it has no transcript");
+        assert!(files(name, "a").unwrap()["steps"].is_null());
+        let folder = dir.join("claude/projects/-shop/s1/subagents");
+        std::fs::create_dir_all(&folder).unwrap();
+        let line = |kind: &str, time: &str, content: Value| json!({ "type": kind, "timestamp": time, "message": { "content": content } }).to_string() + "\n";
+        let prompt = line("user", "2026-01-01T10:00:00.5Z", json!("CONFIG: x"));
+        std::fs::write(folder.join("agent-a1.jsonl"), &prompt).unwrap();
+        assert_eq!(load(name).unwrap()["builders"], json!({ "a": { "start": "2026-01-01T10:00:00Z", "last": null, "step": null } }));
+        assert!(files(name, "a").unwrap()["steps"].is_null());
+        let steps =
+            line("assistant", "2026-01-01T10:01:00.5Z", json!([{ "type": "text", "text": "Hi" }, { "type": "tool_use", "name": "Bash", "input": { "command": "ls" } }]));
+        std::fs::write(folder.join("agent-a1.jsonl"), prompt + &steps).unwrap();
+        let now = load(name).unwrap();
+        let step = json!({ "time": "2026-01-01T10:01:00Z", "doing": "Running", "done": "Ran", "code": "ls" });
+        assert_eq!(now["builders"], json!({ "a": { "start": "2026-01-01T10:00:00Z", "last": "2026-01-01T10:01:00Z", "step": step } }));
+        assert!(!now["jobs"].to_string().contains("10:01"), "the board isn't drawn again for a step");
+        let list = files(name, "a").unwrap()["steps"].as_str().unwrap().to_string();
+        assert_eq!(list, format!("{}\n{step}", json!({ "time": "2026-01-01T10:01:00Z", "text": "Hi" })));
+        p.change("stop", "a", "paused", &[]).unwrap();
+        assert_eq!(load(name).unwrap()["builders"], json!({}), "a paused job keeps its step");
+        p.save_run("a", &json!({ "step": "review", "agents": { "builder": builder } })).unwrap();
+        assert_eq!(load(name).unwrap()["builders"], json!({}));
+        assert_eq!(files(name, "a").unwrap()["steps"], json!(list), "the list stays after the build");
+        assert!(!p.job("a").join("steps").exists());
+
+        let kept = r#"{ "build": { "agent": "builder", "id": "a1", "session": "s1", "model": null }, "odd": 1 }"#;
+        p.save("a", "agents.json", kept).unwrap();
+        let build = || serde_json::from_str::<Value>(files(name, "a").unwrap()["agents.json"].as_str().unwrap()).unwrap()["build"].clone();
+        assert_eq!(build()["model"], Value::Null, "the agent hasn't replied yet");
+        let transcript = dir.join("claude/projects/-shop/s1/subagents/agent-a1.jsonl");
+        project::write(&transcript, "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-x-1\"}}\n").unwrap();
+        assert_eq!(build(), json!({ "agent": "builder", "id": "a1", "session": "s1", "model": "claude-x-1" }));
+        assert_eq!(p.read("a", "agents.json").unwrap(), kept, "the app doesn't write it");
+        for broken in ["{", "[]"] {
+            p.save("a", "agents.json", broken).unwrap();
+            assert!(files(name, "a").unwrap()["agents.json"].is_null());
+        }
 
         let change = |value: &str| vec![("Settings".to_string(), "merge".to_string(), value.to_string())];
         assert!(save_settings(name, "older", text, change("auto")).is_err());

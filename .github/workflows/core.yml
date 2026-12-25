@@ -5,30 +5,15 @@ on:
   pull_request:
 permissions:
   contents: read
+# Runs that share a group cancel each other, even while they wait. So each push to main gets its own group, and only the
+# runs of one pull request share one.
 concurrency:
-  group: core-${{ github.ref }}
+  group: core-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 env:
   APP_LIBS: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: core
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy rustfmt
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-  app:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -41,9 +26,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      # Only now, so that the steps above prove that the CLI builds on Linux without WebKitGTK.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $APP_LIBS
-      - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy
       - run: node --check app/ui/app.js
       - run: cargo clippy --locked -p factory-app --all-targets -- -D warnings
       - run: cargo test --locked -p factory-app
