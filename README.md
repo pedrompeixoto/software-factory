@@ -242,7 +242,7 @@ Effort is how much an agent thinks. To save cost on easy work or get more thinki
 - review-ui-ux: low
 ```
 
-- **Values** are `default`, `low`, `medium`, `high`, `xhigh` and `max`. An agent that you leave out, or set to `default`, uses what the plugin sets: `high` for `intake`, and no effort of its own for the others.
+- **Values** are `default`, `low`, `medium`, `high`, `xhigh` and `max`. An agent that you leave out, or set to `default`, uses what the plugin sets: `high` for `intake`, and no effort of its own for the others. An agent without one runs at your session's effort if it uses the session's model.
 - **It needs Claude Code 2.1.292 or later.** With an older version, agents start without it.
 - **The environment variable `CLAUDE_CODE_EFFORT_LEVEL` wins over it.**
 - **A model without the level that you chose** uses the highest one it has below it. Some older models, such as Haiku 4.5, have no levels.

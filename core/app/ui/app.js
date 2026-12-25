@@ -570,7 +570,7 @@ function showNotice({ ready }) {
 
 const MODELS = ['default', 'opus', 'sonnet', 'haiku', 'fable']
 const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max']
-const PER_AGENT = { Models: MODELS, Effort: EFFORTS }
+const PER_AGENT = { Models: ['model', MODELS], Effort: ['effort', EFFORTS] }
 const FIELDS = {
   'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge low-risk jobs with nobody looking.'],
   'Settings base': ['Base branch', null, 'Jobs start from it and merge into it.'],
@@ -584,6 +584,7 @@ const FIELDS = {
   'Tickets update': ['Change tickets', ['no', 'yes'], 'yes: the factory moves tickets on, and closes them.'],
 }
 const HEADINGS = { Settings: 'Jobs', Models: 'Model of each agent', Effort: 'Effort of each agent', Tickets: 'Tickets' }
+const EFFORT_HINT = 'More effort costs more. default: what the plugin sets, if anything.'
 let config = null // as it was opened
 
 $('settings').onclick = async () => {
@@ -602,11 +603,16 @@ $('settings').onclick = async () => {
   const out = []
   let section = ''
   for (const f of config.fields) {
-    if (f.section !== section) out.push(el('h3', { textContent: HEADINGS[section = f.section] }))
-    const [label, options, hint] = PER_AGENT[f.section] ? [f.key, PER_AGENT[f.section]] : FIELDS[`${f.section} ${f.key}`]
+    if (f.section !== section) out.push(el('h3', { textContent: HEADINGS[section = f.section] }), section === 'Effort' ? el('small', { textContent: EFFORT_HINT }) : '')
+    const [label, options, hint] = PER_AGENT[f.section] ? [f.key, PER_AGENT[f.section][1]] : FIELDS[`${f.section} ${f.key}`]
     const name = `${f.section} ${f.key}`
     const node = options ? el('select', { name }, ...options.map((o) => el('option', { value: o, textContent: o, selected: o === f.value }))) : el('input', { name, value: f.value, autocomplete: 'off', spellcheck: false })
     const wrong = f.ignored ? `The file says “${f.ignored}”, which isn’t valid, so “${f.value}” counts.` : hint
+    if (PER_AGENT[f.section]) {
+      // Each agent has a field in two sections, so its name alone doesn't tell a screen reader which one it is.
+      node.setAttribute('aria-label', `${f.key} ${PER_AGENT[f.section][0]}`)
+      if (wrong) node.setAttribute('aria-description', wrong)
+    }
     out.push(el('label', {}, el('span', { textContent: label }), node, wrong ? el('small', { textContent: wrong }) : null))
   }
   const all = el('textarea', { className: 'code', name: 'text', value: config.text, spellcheck: false })
