@@ -1,0 +1,42 @@
+# Runs the checks of core.yml on macOS. It is separate because GitHub sometimes has no macOS runner, and that must not
+# fail a pull request or a push to main. It runs once a day, unless macOS already passed on the same commit, or by hand.
+name: Core on macOS
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        run: |
+          run=true
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "Running: started by hand."
+          elif ! count=$(gh api "repos/$REPO/actions/workflows/core-macos.yml/runs?head_sha=$SHA&status=success" --jq .total_count); then
+            echo "Running: GitHub didn't say whether macOS already passed on $SHA."
+          elif [ "$count" -gt 0 ]; then
+            run=false
+            echo "Skipping: macOS already passed on $SHA."
+          else
+            echo "Running: macOS hasn't passed on $SHA yet."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+  test:
+    needs: check
+    if: needs.check.outputs.run == 'true'
+    uses: ./.github/workflows/core.yml
+    with:
+      os: macos-latest
