@@ -2,7 +2,7 @@
 
 use crate::board::{self, text};
 use crate::engine::{Engine, one_line};
-use crate::project;
+use crate::project::{self, Project};
 use crate::rules::Verdict;
 use crate::text::{clean, clean_lines, public, section};
 use crate::{Result, config, fail, git, github, watch};
@@ -12,10 +12,34 @@ use std::path::Path;
 pub const MARK: &str = "<!-- software-factory -->";
 const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
 
+/// The last job on the board that has this PR.
+fn job_with(board: &Value, number: u64) -> Option<&Value> {
+    board::jobs(board).iter().rfind(|j| github::number(text(j, "pr")) == Some(number))
+}
+
 /// The job that has this PR.
 pub fn job_of(e: &Engine, number: u64) -> Result<Option<Value>> {
-    let all = e.project.board()?;
-    Ok(board::jobs(&all).iter().rfind(|j| github::number(text(j, "pr")) == Some(number)).cloned())
+    Ok(job_with(&e.project.board()?, number).cloned())
+}
+
+/// The open PRs that the user can choose to review or watch, the newest first.
+pub fn choices(p: &Project) -> Result<Vec<Value>> {
+    let repo = git::origin(&p.root)?;
+    // Without a limit, `gh` gives only 30.
+    let open = github::json(&p.root, &["pr", "list", "--repo", &repo, "--state", "open", "--limit", "1000", "--json", "number,title"])?;
+    not_ours(&p.board()?, &open)
+}
+
+/// Leaves out the PRs that the factory opened, since `add` refuses them. Titles may come from strangers.
+fn not_ours(board: &Value, open: &Value) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for pr in open.as_array().ok_or("`gh pr list` gave no list.")? {
+        let number = pr["number"].as_u64().ok_or("`gh pr list` gave a PR without a number.")?;
+        if job_with(board, number).is_none_or(|job| job["external"] == true) {
+            out.push(json!({ "number": number, "title": one_line(text(pr, "title"), "Untitled") }));
+        }
+    }
+    Ok(out)
 }
 
 /// Puts an outside PR on the board, or its old job back.
@@ -230,4 +254,23 @@ pub fn end(e: &mut Engine, id: &str, note: Option<&str>) -> Result<()> {
     );
     debug_assert!(!watch::is_step("review"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_the_prs_that_the_factory_did_not_open() {
+        let job = |number: u64, external: bool| json!({ "id": "x", "pr": format!("https://github.com/acme/app/pull/{number}"), "external": external });
+        // The last job with a number counts, as in `add`.
+        let board = json!({ "jobs": [{ "id": "new", "pr": null }, job(8, true), job(7, false), job(5, false), job(5, true), job(4, true), job(4, false)] });
+        let pr = |number: u64, title: &str| json!({ "number": number, "title": title });
+        let open = json!([pr(9, "New"), pr(8, "<b>Seen</b>"), pr(7, "Ours"), pr(5, "a\n\u{202e}b\u{200b}"), pr(4, "Ours again"), pr(3, " \u{200b}")]);
+        assert_eq!(not_ours(&board, &open).unwrap(), [pr(9, "New"), pr(8, "<b>Seen</b>"), pr(5, "a b"), pr(3, "Untitled")]);
+        assert_eq!(not_ours(&board, &json!([])).unwrap(), Vec::<Value>::new());
+        for wrong in [json!({ "message": "Not Found" }), json!(null), json!([{ "title": "No number" }])] {
+            assert!(not_ours(&board, &wrong).is_err(), "{wrong}");
+        }
+    }
 }
