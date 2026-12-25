@@ -706,8 +706,9 @@ impl Engine {
     }
 
     pub fn outside(&self, id: &str) -> bool {
-        // Only the lines above the description are the factory's own.
-        self.project.read(id, "ticket.md").is_some_and(|t| !t.split("## Description").next().unwrap_or("").contains("- Outside author: no"))
+        // Only the lines above the description are the factory's own, and the title in them is the author's. So compare whole lines.
+        let inside = |t: &str| t.lines().take_while(|l| *l != "## Description").any(|l| l == "- Outside author: no");
+        self.project.read(id, "ticket.md").is_some_and(|t| !inside(&t))
     }
 
     fn protected(&self, id: &str) -> Result<Vec<String>> {

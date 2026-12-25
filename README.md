@@ -149,7 +149,7 @@ By default, a ticket that is ready waits until you start it. With `next: auto` u
 - **It is off by default:** `next` is `ask` until you change it.
 - **`parallel` is the limit** of jobs at once. Jobs that are already queued, such as your own, go first. Then it takes the tickets in the order of the backlog.
 - **It doesn't start** lines that you wrote by hand without a ticket, or tickets of outside authors. Start those yourself, with `/factory:next` or in the app.
-- **A job that waits for you frees its slot,** so the next ticket starts, and several PRs can wait for you at once.
+- **A job that waits for you frees its slot,** so the next ticket starts, and several PRs can wait for you at once. A fix for a [watched PR](#watching-a-pr) needs a slot too, so it can take longer.
 - **It works only while a Claude Code session with the factory is open.**
 
 Before you turn it on, know that:
@@ -157,7 +157,7 @@ Before you turn it on, know that:
 - **It uses up your Claude usage without asking for each ticket.** Every ready ticket is planned, built and reviewed.
 - **With `merge: auto`, a ticket can go all the way to a merge with nobody looking.**
 
-To hold one ticket back, pause its job. To end the mode, set `next: ask`. It applies from the next factory command, and jobs that are under way go on.
+To hold one ticket back, pause its job. Closing the ticket or removing its label isn't enough once it was taken in. To end the mode, set `next: ask`. It applies from the next factory command, and jobs that are under way go on.
 
 ## Watching a PR
 

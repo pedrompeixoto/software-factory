@@ -9,6 +9,10 @@ What changed for users in each version. The release workflow copies a version's 
 - **The model on the card:** in the app, a job's card shows which Claude model works on it now, such as "Opus 5.6".
 - **Start ready tickets automatically:** with the new setting `next: auto`, the factory starts the next ready ticket by itself whenever a slot is free. It is `ask` by default, so nothing changes until you turn it on.
 
+### Fixed
+
+- **A ticket's title can no longer hide that its author is an outsider.** With `merge: auto`, a title that copied the factory's own words could get around the rule that such a ticket waits for you.
+
 ## 0.7.0: Pause, resume and stop jobs (2026-12-25)
 
 ### New
