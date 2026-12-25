@@ -54,13 +54,16 @@
   .what { max-width: 100%; min-width: 0; padding-left: 14px; overflow: hidden; text-overflow: ellipsis; }
   .part { flex: none; }
   .dot { display: inline-block; width: 14px; text-align: center; }
+  .model { display: flex; gap: 6px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+  .model[hidden] { display: none; }
+  .model span { min-width: 0; overflow-wrap: anywhere; }
   .why { margin-top: 12px; overflow-wrap: anywhere; }
   .why b { display: block; color: var(--human); }
   .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; color: var(--muted); }
   .links > * { min-width: 0; overflow-wrap: anywhere; }
   .links a { position: relative; z-index: 1; color: var(--text); }
   .links .with-icon { display: flex; gap: 6px; }
-  .ticket-icon { flex: none; width: 14px; height: 1lh; } /* one line high, so that it centers on the first line */
+  .line-icon { flex: none; width: 14px; height: 1lh; } /* one line high, so that it centers on the first line */
 
   .bar { display: flex; align-items: center; gap: 4px; height: 6px; margin-top: 14px; }
   .bar span { flex: 1; height: 3px; border-radius: 3px; background: #3a3a40; }

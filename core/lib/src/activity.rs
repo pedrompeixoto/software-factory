@@ -3,6 +3,7 @@
 //! only for the app's window, and are never saved or published.
 
 use crate::board;
+use crate::models;
 use crate::project::{self, Project};
 use crate::text::clean;
 use crate::time;
@@ -35,6 +36,27 @@ pub fn at_work(p: &Project, job: &Value) -> Option<Value> {
         "fix"
     };
     Some(run["agents"][step].clone()).filter(Value::is_object)
+}
+
+/// All agents that work on a job of the board now, as `run.json` names them.
+pub fn all_at_work(p: &Project, job: &Value) -> Vec<Value> {
+    if let Some(builder) = at_work(p, job) {
+        return vec![builder];
+    }
+    let (step, keys): (&str, &[&str]) = match board::text(job, "stage") {
+        "intake" => ("intake", &["intake"]),
+        "planning" => ("plan", &["plan"]),
+        "reviewing" => ("review", &["review-ui-ux", "review-security", "review-code"]),
+        "approving" => ("approve", &["approve"]),
+        _ => return Vec::new(),
+    };
+    let Ok(run) = p.run(board::text(job, "id")) else { return Vec::new() };
+    // Without a step, the job is at the first one of its stage. For an outside PR, that isn't the review yet.
+    let now = run["step"].as_str().or(Some(step).filter(|s| *s != "review"));
+    if now != Some(step) {
+        return Vec::new();
+    }
+    keys.iter().map(|key| run["agents"][key].clone()).filter(Value::is_object).collect()
 }
 
 /// The last builder of a job, also after its work.
@@ -118,13 +140,14 @@ pub struct Reader {
     offset: u64,
     first: Option<i64>,
     prompt: Option<i64>,
+    model: Option<String>,
     steps: VecDeque<Step>,
     places: Places,
 }
 
 impl Reader {
     fn new(path: PathBuf, p: &Project, id: &str) -> Reader {
-        Reader { path, offset: 0, first: None, prompt: None, steps: VecDeque::new(), places: Places::new(p, id) }
+        Reader { path, offset: 0, first: None, prompt: None, model: None, steps: VecDeque::new(), places: Places::new(p, id) }
     }
 
     /// When the builder got its last prompt. A builder that is resumed for a fix gets a new one.
@@ -140,10 +163,15 @@ impl Reader {
         self.steps.back()
     }
 
+    /// The model that gave the last reply.
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
     fn read(&mut self) -> Option<()> {
         let mut file = File::open(&self.path).ok()?;
         if file.metadata().ok()?.len() < self.offset {
-            (self.offset, self.first, self.prompt) = (0, None, None);
+            (self.offset, self.first, self.prompt, self.model) = (0, None, None, None);
             self.steps.clear();
         }
         file.seek(SeekFrom::Start(self.offset)).ok()?;
@@ -163,6 +191,9 @@ impl Reader {
     }
 
     fn take(&mut self, entry: &Value) {
+        if let Some(model) = models::of_reply(entry) {
+            self.model = Some(model.to_string());
+        }
         let Some(time) = entry["timestamp"].as_str().and_then(seconds) else { return };
         self.first = self.first.or(Some(time));
         let content = &entry["message"]["content"];
@@ -286,6 +317,7 @@ mod tests {
 
     const SESSION: &str = "5e55-10n";
     const AGENT: &str = "a1b2";
+    const NONE: [Value; 0] = [];
 
     struct Sample {
         dir: PathBuf,
@@ -442,6 +474,25 @@ mod tests {
     }
 
     #[test]
+    fn remembers_the_model_of_the_last_reply() {
+        let mut s = Sample::new("model");
+        let reply = |model: &str| {
+            let message = json!({ "model": model, "content": [] });
+            format!("{}\n", json!({ "type": "assistant", "timestamp": "2026-01-01T10:00:00Z", "message": message }))
+        };
+        s.add(&line("user", "10:00:00", json!("CONFIG: /x")));
+        assert_eq!(s.read().unwrap().model(), None, "it hasn't replied yet");
+        s.add(&[reply("claude-old-1"), reply("claude-new-2"), reply("<synthetic>"), reply("a b"), bash("10:00:01", "ls")].concat());
+        s.add(&reply("claude-user-3").replace("assistant", "user"));
+        assert_eq!(s.read().unwrap().model(), Some("claude-new-2"));
+        assert_eq!(s.read().unwrap().model(), Some("claude-new-2"), "nothing is new");
+        s.add(&reply("claude-later-4"));
+        assert_eq!(s.read().unwrap().model(), Some("claude-later-4"));
+        fs::write(s.file(), bash("11:00:00", "again")).unwrap();
+        assert_eq!(s.read().unwrap().model(), None, "the file started over");
+    }
+
+    #[test]
     fn a_new_prompt_moves_the_start() {
         let mut s = Sample::new("prompt");
         s.add(&line("user", "09:59:00", json!("Hello")));
@@ -528,5 +579,54 @@ mod tests {
             watch(status, step.clone());
             assert_eq!(at_work(p, &job("building")), None, "{status} {step}");
         }
+    }
+
+    #[test]
+    fn knows_all_agents_at_work() {
+        let s = Sample::new("all");
+        let p = &s.project;
+        let agent = |name: &str| json!({ "agent": name, "session": "s" });
+        let job = |stage: &str| json!({ "id": "a", "stage": stage });
+        let run = |step: Value, agents: Value| p.save_run("a", &json!({ "step": step, "agents": agents })).unwrap();
+        let every = json!({
+            "intake": agent("i"), "plan": agent("p"), "approve": agent("a"), "builder": agent("b"),
+            "review-code": agent("r3"), "review-ui-ux": agent("r1"), "review-security": agent("r2"),
+        });
+        let reviewers = ["r1", "r2", "r3"].map(agent).to_vec();
+        let table = [
+            ("intake", "intake", vec![agent("i")]),
+            ("planning", "plan", vec![agent("p")]),
+            ("reviewing", "review", reviewers),
+            ("approving", "approve", vec![agent("a")]),
+        ];
+        assert_eq!(all_at_work(p, &job("planning")), NONE, "it has no run.json");
+        for (stage, step, agents) in &table {
+            run(json!(step), every.clone());
+            assert_eq!(all_at_work(p, &job(stage)), *agents, "{stage}");
+            for other in ["building", "queued", "paused", "stopped", "needs-human", "merged"] {
+                assert_eq!(all_at_work(p, &job(other)), NONE, "{other} at {step}");
+            }
+            run(Value::Null, every.clone());
+            let expected = if *stage == "reviewing" { &vec![] } else { agents };
+            assert_eq!(all_at_work(p, &job(stage)), *expected, "{stage} without a step");
+            p.save_run("a", &json!({ "agents": every })).unwrap();
+            assert_eq!(all_at_work(p, &job(stage)), *expected, "{stage} with a missing step");
+            for wrong in ["ticket", "worktree", "setup", "x-setup", "checks", "merge", "build"] {
+                run(json!(wrong), every.clone());
+                assert_eq!(all_at_work(p, &job(stage)), NONE, "{stage} at {wrong}");
+            }
+            run(json!(step), json!({ "builder": agent("b") }));
+            assert_eq!(all_at_work(p, &job(stage)), NONE, "{stage} with only a builder of before");
+        }
+        run(json!("review"), json!({ "review-code": agent("r3"), "review-ui-ux": null }));
+        assert_eq!(all_at_work(p, &job("reviewing")), [agent("r3")], "the others are done, or not started");
+        assert_eq!(all_at_work(p, &job("planning")), NONE, "another stage than its step");
+
+        run(json!("build"), json!({ "build": agent("b"), "builder": agent("b") }));
+        assert_eq!(all_at_work(p, &job("building")), [agent("b")]);
+        run(Value::Null, json!({ "fix": agent("f"), "builder": agent("f") }));
+        assert_eq!(all_at_work(p, &job("needs-human")), NONE);
+        project::write_json(&p.job("a").join("watch.json"), &json!({ "status": "watching", "step": "fix" })).unwrap();
+        assert_eq!(all_at_work(p, &job("needs-human")), [agent("f")], "a watch's fix");
     }
 }

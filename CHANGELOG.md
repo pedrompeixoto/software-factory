@@ -4,6 +4,10 @@ What changed for users in each version. The release workflow copies a version's 
 
 ## Unreleased
 
+### New
+
+- **The model on the card:** in the app, a job's card shows which Claude model works on it now, such as "Opus 5.6".
+
 ### Fixed
 
 - **A connected session stays connected after a click:** the app no longer says that no session is connected while the session picks up your request. (#60)
