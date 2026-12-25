@@ -234,7 +234,7 @@ A checkout with a build uses that one, and downloads nothing.
 
 The plugin and the program share one version number. To release:
 
-1. On a branch, raise `version` in `.claude-plugin/plugin.json`, and turn "Unreleased" in [CHANGELOG.md](CHANGELOG.md) into the new version, such as `## 0.7.0: <title> (<date>)`.
+1. On a branch, raise `version` in `.claude-plugin/plugin.json`, and add a section for it at the top of [CHANGELOG.md](CHANGELOG.md), such as `## 0.7.0: <title> (<date>)`. Move the entries of all files in [`changelog/`](changelog/) into it, with one heading for each group, in the order New, Changed, Fixed, Removed. Then delete those files, except `changelog/README.md`.
 2. If `core/` changed, raise `version` in `core/Cargo.toml` too, and push a tag such as `v0.7.0` on the branch. CI builds the programs and publishes the release. Replace `scripts/core.lock` with the lines at the end of its notes.
 3. Merge to `main`. Without a new version, installed copies don't update.
 4. If `core/` didn't change, push the tag on `main` now. CI publishes only the notes, and the plugin keeps using the programs of the last release that has them.
