@@ -141,13 +141,14 @@ pub struct Reader {
     first: Option<i64>,
     prompt: Option<i64>,
     model: Option<String>,
+    effort: Option<String>,
     steps: VecDeque<Step>,
     places: Places,
 }
 
 impl Reader {
     fn new(path: PathBuf, p: &Project, id: &str) -> Reader {
-        Reader { path, offset: 0, first: None, prompt: None, model: None, steps: VecDeque::new(), places: Places::new(p, id) }
+        Reader { path, offset: 0, first: None, prompt: None, model: None, effort: None, steps: VecDeque::new(), places: Places::new(p, id) }
     }
 
     /// When the builder got its last prompt. A builder that is resumed for a fix gets a new one.
@@ -168,10 +169,15 @@ impl Reader {
         self.model.as_deref()
     }
 
+    /// The effort of the last reply. It is what the agent really runs with, also if no setting chose it.
+    pub fn effort(&self) -> Option<&str> {
+        self.effort.as_deref()
+    }
+
     fn read(&mut self) -> Option<()> {
         let mut file = File::open(&self.path).ok()?;
         if file.metadata().ok()?.len() < self.offset {
-            (self.offset, self.first, self.prompt, self.model) = (0, None, None, None);
+            (self.offset, self.first, self.prompt, self.model, self.effort) = (0, None, None, None, None);
             self.steps.clear();
         }
         file.seek(SeekFrom::Start(self.offset)).ok()?;
@@ -193,6 +199,7 @@ impl Reader {
     fn take(&mut self, entry: &Value) {
         if let Some(model) = models::of_reply(entry) {
             self.model = Some(model.to_string());
+            self.effort = models::effort_of(entry).map(str::to_string);
         }
         let Some(time) = entry["timestamp"].as_str().and_then(seconds) else { return };
         self.first = self.first.or(Some(time));
@@ -490,6 +497,23 @@ mod tests {
         assert_eq!(s.read().unwrap().model(), Some("claude-later-4"));
         fs::write(s.file(), bash("11:00:00", "again")).unwrap();
         assert_eq!(s.read().unwrap().model(), None, "the file started over");
+    }
+
+    #[test]
+    fn remembers_the_effort_of_the_last_reply() {
+        let mut s = Sample::new("effort");
+        let reply = |model: &str, effort: Value| format!("{}\n", json!({ "type": "assistant", "message": { "model": model }, "effort": effort }));
+        s.add(&reply("claude-a-1", json!("low")));
+        assert_eq!(s.read().unwrap().effort(), Some("low"));
+        s.add(&[reply("claude-a-1", json!("max")), reply("<synthetic>", json!("low"))].concat());
+        assert_eq!(s.read().unwrap().effort(), Some("max"), "no model gave the last one");
+        s.add(&reply("claude-b-2", Value::Null));
+        let reader = s.read().unwrap();
+        assert_eq!((reader.model(), reader.effort()), (Some("claude-b-2"), None), "never the effort of another model");
+        s.add(&reply("claude-a-1", json!("high")));
+        assert_eq!(s.read().unwrap().effort(), Some("high"));
+        fs::write(s.file(), bash("11:00:00", "again")).unwrap();
+        assert_eq!(s.read().unwrap().effort(), None, "the file started over");
     }
 
     #[test]

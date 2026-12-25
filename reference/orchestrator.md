@@ -12,7 +12,7 @@ Do all of its actions, then report results as below. Each report prints the next
 
 | `do` | What you do |
 |---|---|
-| `spawn` | Start an agent of the type `agent`, in the background, with exactly the `prompt`, the `name`, and the `model` and the `effort` if there are any. If the Agent tool has no `effort` option, start the agent without it, and tell the user once that it needs Claude Code 2.1.292 or later. Start all of a reply's agents in one message, and don't use the Agent tool's own worktree isolation. Then note them all in one call: `factory started <job> <step> <agent id> [<job> <step> <agent id> ...]`. |
+| `spawn` | Start an agent of the type `agent`, in the background, with exactly the `prompt`, the `name`, and the `model` and the `effort` if there are any: the user chose them in the settings. If the Agent tool has no `effort` option, start the agent without it, and tell the user once that it needs Claude Code 2.1.292 or later. Start all of a reply's agents in one message, and don't use the Agent tool's own worktree isolation. Then note them all in one call: `factory started <job> <step> <agent id> [<job> <step> <agent id> ...]`. |
 | `resume` | Send the `prompt` to the agent `to` with SendMessage. If that fails, start a new one as for `spawn`. Note it with `factory started` too. |
 | `run` | Do what `text` says, in the folder `in`. Then report as `then` says. |
 | `judge` | Read the file `read`, decide, and write your answers to `write`. See below. |

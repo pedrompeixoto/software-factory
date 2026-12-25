@@ -82,7 +82,7 @@ let connected = false
 let requests = [] // sent, and not yet taken by the session
 let waiting = 0
 let builders = {} // what the builders that are at work do now, by job
-let models = {} // the names of the models that are at work now, by job
+let models = {} // the names of the models that are at work now, with their effort, by job
 
 function renderTitle() {
   document.title = `${waiting ? `(${waiting}) ` : ''}${project ? `${project} · ` : ''}Software Factory`
@@ -224,7 +224,7 @@ function updateActivity() {
   }
 }
 
-/** Fills the line about the model on each card in place, as updateActivity does. */
+/** Fills the line about the model and its effort on each card in place, as updateActivity does. */
 function updateModels() {
   for (const node of $('board').querySelectorAll('[data-model]')) {
     const names = (models[node.dataset.model] ?? []).join(', ')

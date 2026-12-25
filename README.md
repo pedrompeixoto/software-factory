@@ -72,7 +72,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 - **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it. A busy session takes a request after its current step. If it hasn't come back after 10 minutes, the app says that no session is connected.
 - **What a builder is doing:** while it works, the job's card shows its current step, such as "Running `npm test` · 4 min", and says when nothing has happened for 5 minutes. Steps, in the job's details, lists what it did. The app reads this from Claude Code's own transcript on this computer. It can show private values, such as the arguments of a command, but it is never published. The list is gone once Claude Code deletes the transcript, if you stop the job, or if you pause it during a build.
-- **Which model works on a job:** the job's card shows the Claude model of the agent that works on it now, such as "Opus 5.6". A review can show more than one. Nothing shows until the model is known, which is after the agent's first reply.
+- **Which model works on a job:** the job's card shows the Claude model and the effort of the agent that works on it now, such as "Opus 5.6 · high effort". That is what the agent really runs with, also if you set nothing. A review can show more than one. Nothing shows until the model is known, which is after the agent's first reply.
 - **Settings** and the Auto start switch change `.claude/factory.md` in your main checkout. Commit the file afterwards.
 - **A job's details** show its files, and under Agents the agent and the Claude model of each step. The model comes from Claude Code's own transcripts on this computer. If it can't be read there, only the agent shows.
 - **It notifies you when a job needs you,** in any project on its list. This works only while the app is open, also when it is minimized. macOS asks for your permission first. To turn it off, use the notification settings of your system.
@@ -245,8 +245,9 @@ Effort is how much an agent thinks. To save cost on easy work or get more thinki
 - **Values** are `default`, `low`, `medium`, `high`, `xhigh` and `max`. An agent that you leave out, or set to `default`, uses what the plugin sets: `high` for `intake`, and no effort of its own for the others.
 - **It needs Claude Code 2.1.292 or later.** With an older version, agents start without it.
 - **The environment variable `CLAUDE_CODE_EFFORT_LEVEL` wins over it.**
-- **A model without the level that you chose** uses the highest one it has below it.
-- **A change applies to agents that start after it.** A builder that goes on after a review keeps its effort.
+- **A model without the level that you chose** uses the highest one it has below it. Some older models, such as Haiku 4.5, have no levels.
+- **Ultracode isn't a value.** It is a mode of a whole Claude Code session and not an effort level, so an agent can't have it. `xhigh` is the level that `claude --effort ultracode` sets.
+- **A change applies to agents that start after it.** A builder that goes on after a review keeps its effort. In the app, the job's card shows the effort of the agent at work.
 - **Higher effort costs more.**
 - **Lower effort for `approver` or `review-security` weakens a safety check**, above all with `merge: auto`.
 

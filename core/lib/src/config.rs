@@ -283,7 +283,9 @@ mod tests {
         assert_eq!(new, format!("{TEXT}\n## Effort\n\n- builder: high\n"));
         let c = Config::parse(&new);
         assert_eq!((c.effort("builder"), c.model("builder")), (Some("high"), Some("sonnet")));
-        for (section, key, value) in [("Effort", "builder", "opus"), ("Effort", "builder", "huge"), ("Effort", "cook", "low"), ("Models", "builder", "high")] {
+        for (section, key, value) in
+            [("Effort", "builder", "opus"), ("Effort", "builder", "huge"), ("Effort", "builder", "ultracode"), ("Effort", "cook", "low"), ("Models", "builder", "high")]
+        {
             assert!(set(text, section, key, value).is_err(), "{section} {key} {value}");
         }
     }
