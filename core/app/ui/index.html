@@ -132,6 +132,15 @@
   .btn:disabled { opacity: .55; cursor: default; }
   .sent { color: var(--focus); font-size: 13px; align-self: center; }
   header .right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+  #auto { display: flex; align-items: center; gap: 7px; margin-right: 6px; padding: 5px 4px; color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+  #auto:hover:not(:disabled) { color: var(--text); }
+  #auto:disabled { opacity: .55; cursor: default; }
+  .track { display: flex; width: 30px; height: 18px; padding: 2px; border: 1px solid var(--strong); border-radius: 99px; background: var(--bg); }
+  .track::before { content: ''; width: 12px; border-radius: 50%; background: var(--muted); transition: transform .15s; }
+  #auto .state { min-width: 3ch; }
+  #auto[aria-checked=true], #auto[aria-checked=true] .state { color: var(--done); }
+  #auto[aria-checked=true] .track { border-color: var(--done); background: #4ade8040; }
+  #auto[aria-checked=true] .track::before { background: var(--done); transform: translateX(12px); }
   select, input, textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--strong); border-radius: 7px; padding: 6px 9px; width: 100%; }
   header select { width: auto; max-width: 260px; background: var(--raised); font-weight: 600; }
   textarea { min-height: 130px; resize: vertical; }
@@ -165,6 +174,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .icon.running, dialog[open] { animation: none; }
+    .track::before { transition: none; }
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   }
 </style>
@@ -184,6 +194,7 @@
   <select id="project" aria-label="Project" hidden></select>
   <span id="status" role="status">Loading…</span>
   <div class="right">
+    <button id="auto" role="switch" aria-checked="false" disabled title="Starts ready tickets by itself when a slot is free">Auto start <span class="track"></span><span class="state" aria-hidden="true">Off</span></button>
     <button id="new" class="btn main">New job</button>
     <button id="next" class="btn">Start next</button>
     <button id="intake" class="btn">Get tickets</button>

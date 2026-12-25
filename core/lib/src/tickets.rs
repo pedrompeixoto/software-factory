@@ -169,7 +169,7 @@ pub fn intake(e: &mut Engine) -> Result<()> {
 }
 
 /// The job of a ticket. A job that the user stopped counts only with `stopped`.
-fn job_of(e: &Engine, ticket: &str, stopped: bool) -> Result<Option<Value>> {
+pub fn job_of(e: &Engine, ticket: &str, stopped: bool) -> Result<Option<Value>> {
     let all = e.project.board()?;
     let mut jobs = board::jobs(&all).iter().filter(|j| stopped || j["stage"] != "stopped");
     Ok(jobs.find(|j| text(&j["ticket"], "id").eq_ignore_ascii_case(ticket)).cloned())

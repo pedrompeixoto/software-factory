@@ -40,6 +40,24 @@ pub fn after_intake(first_line: Option<&str>, auto: bool, tries: u64) -> Next {
     }
 }
 
+/// All that decides if a ready job starts without the user.
+#[derive(Debug, Clone, Copy)]
+pub struct Waiting<'a> {
+    /// `next` is `auto`.
+    pub auto_next: bool,
+    pub stage: &'a str,
+    /// Automatic intake took it in, and nobody has started it yet.
+    pub auto: bool,
+    /// The backlog still has its ticket, on a line that isn't ticked.
+    pub listed: bool,
+    /// Also if nobody knows who wrote the ticket.
+    pub outside_author: bool,
+}
+
+pub fn starts_by_itself(w: &Waiting) -> bool {
+    w.auto_next && w.stage == "ready" && w.auto && w.listed && !w.outside_author
+}
+
 pub fn verdict(first_line: Option<&str>) -> Option<Verdict> {
     match first_line {
         Some("VERDICT: PASS") => Some(Verdict::Pass),
@@ -207,6 +225,24 @@ mod tests {
         }
         assert!(matches!(after_intake(Some("NEEDS INPUT"), true, 1), Next::Human("input", _)));
         assert!(matches!(after_intake(None, false, 2), Next::Human("problem", _)));
+    }
+
+    /// Each case breaks one condition only, and that alone must stop the start.
+    #[test]
+    fn every_condition_stops_a_start() {
+        let good = Waiting { auto_next: true, stage: "ready", auto: true, listed: true, outside_author: false };
+        assert!(starts_by_itself(&good));
+        for (name, bad) in [
+            ("next: ask", Waiting { auto_next: false, ..good }),
+            ("queued", Waiting { stage: "queued", ..good }),
+            ("paused", Waiting { stage: "paused", ..good }),
+            ("has questions", Waiting { stage: "needs-human", ..good }),
+            ("not from automatic intake", Waiting { auto: false, ..good }),
+            ("not in the backlog", Waiting { listed: false, ..good }),
+            ("outside author", Waiting { outside_author: true, ..good }),
+        ] {
+            assert!(!starts_by_itself(&bad), "{name}");
+        }
     }
 
     #[test]
