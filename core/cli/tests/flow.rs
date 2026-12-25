@@ -1324,6 +1324,21 @@ fn back_to_ask_stops_new_starts_only() {
 }
 
 #[test]
+fn the_app_wakes_the_session_after_the_switch() {
+    let w = World::with_tickets("- parallel: 1", "OWNER", &["Job a"]);
+    w.intake("job-a");
+    assert_eq!(w.stage("job-a"), "ready");
+    let path = w.dir.join("app/.claude/factory.md");
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace("- parallel: 1", ONE_AT_A_TIME)).unwrap();
+    let p = factory_core::project::Project { root: w.dir.join("app") };
+    factory_core::project::request(&p, "look", "", "").unwrap();
+    assert!(w.try_run("wait").unwrap().contains("asked for something"));
+    let next = w.run("next");
+    assert_eq!(short(&next), ["spawn plan"]);
+    assert!(!next.to_string().contains("doesn't know"), "{next}");
+}
+
+#[test]
 fn a_ticket_that_cannot_start_does_not_stop_the_others() {
     let w = World::with_tickets(ONE_AT_A_TIME, "OWNER", &["Job a", "Job b"]);
     w.intake("job-a");

@@ -1363,6 +1363,7 @@ impl Engine {
                 "next" if words.is_empty() => tickets::take(self, 1),
                 "next" => tickets::how_many(words).and_then(|n| tickets::take(self, n)),
                 "intake" => tickets::intake(self),
+                "look" => Ok(()), // auto start was turned on, and `next` does the rest
                 "watch" => watch::start(self, target),
                 "stop-watch" => watch::stop(self, target),
                 "review" => review::add(self, target),

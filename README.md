@@ -68,11 +68,12 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 `/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
 
 - **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next, Get tickets and Outside PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. Start next asks how many jobs to start. A click counts as your approval, as typing the command does.
+- **Auto start** is a switch at the top. It shows if [ready tickets start by themselves](#starting-tickets-automatically) in this project, and turns that on or off.
 - **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it. A busy session takes a request after its current step. If it hasn't come back after 10 minutes, the app says that no session is connected.
 - **What a builder is doing:** while it works, the job's card shows its current step, such as "Running `npm test` · 4 min", and says when nothing has happened for 5 minutes. Steps, in the job's details, lists what it did. The app reads this from Claude Code's own transcript on this computer. It can show private values, such as the arguments of a command, but it is never published. The list is gone once Claude Code deletes the transcript, if you stop the job, or if you pause it during a build.
 - **Which model works on a job:** the job's card shows the Claude model of the agent that works on it now, such as "Opus 5.6". A review can show more than one. Nothing shows until the model is known, which is after the agent's first reply.
-- **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
+- **Settings** and the Auto start switch change `.claude/factory.md` in your main checkout. Commit the file afterwards.
 - **A job's details** show its files, and under Agents the agent and the Claude model of each step. The model comes from Claude Code's own transcripts on this computer. If it can't be read there, only the agent shows.
 - **It notifies you when a job needs you,** in any project on its list. This works only while the app is open, also when it is minimized. macOS asks for your permission first. To turn it off, use the notification settings of your system.
 - **It opens no port, and loads nothing from the network.** Links open in your browser.
@@ -138,7 +139,7 @@ claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 
 ### Starting tickets automatically
 
-By default, a ticket that is ready waits until you start it. With `next: auto` under `## Settings` in `.claude/factory.md`, the factory starts the next one by itself whenever a slot is free, until none is left:
+By default, a ticket that is ready waits until you start it. Turn on Auto start in the app, or set `next: auto` under `## Settings` in `.claude/factory.md`. Then the factory starts the next one by itself whenever a slot is free, until none is left:
 
 ```md
 ## Settings
@@ -157,7 +158,7 @@ Before you turn it on, know that:
 - **It uses up your Claude usage without asking for each ticket.** Every ready ticket is planned, built and reviewed.
 - **With `merge: auto`, a ticket can go all the way to a merge with nobody looking.**
 
-To hold one ticket back, pause its job. Closing the ticket or removing its label isn't enough once it was taken in. To end the mode, set `next: ask`. It applies from the next factory command, and jobs that are under way go on.
+To hold one ticket back, pause its job. Closing the ticket or removing its label isn't enough once it was taken in. To end the mode, turn Auto start off, or set `next: ask`. Jobs that are under way go on. If you edit the file by hand, the change applies from the next factory command.
 
 ## Watching a PR
 

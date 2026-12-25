@@ -114,6 +114,7 @@ function show(next) {
   root = next
   lastBoard = ''
   jobs = []
+  $('auto').disabled = true // until it shows this project's setting
   if ($('dialog').open) $('dialog').close()
 }
 
@@ -338,14 +339,17 @@ async function poll() {
     $('empty').textContent = root ? 'No jobs yet. Start one with New job.' : 'No projects yet. Type /factory:init in Claude Code to add one.'
     for (const id of ['new', 'next', 'intake', 'pr', 'settings']) $(id).disabled = !root
     if (!root) {
+      showAuto({})
       $('board').replaceChildren()
       $('empty').hidden = false
       $('status').textContent = ''
       return
     }
+    const before = switched
     const data = await inProject('load')
     if (from !== root) return // the user chose another project meanwhile
     ;({ connected, requests, builders, models } = data)
+    if (before === switched) showAuto(data) // or else it was read before the click
     showNotice(data)
     const text = JSON.stringify([data.jobs, requests])
     if (text !== lastBoard) {
@@ -468,7 +472,7 @@ $('next').onclick = () => {
 }
 
 $('intake').onclick = () => ask({
-  title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it, unless Ready tickets is set to auto in Settings.' })],
+  title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it, unless Auto start is on.' })],
   send: () => inProject('act', { command: 'intake', target: '', words: '' }),
 })
 
@@ -481,6 +485,45 @@ $('pr').onclick = () => ask({
   ],
   send: (f) => inProject('act', { command: f.command, target: f.pr, words: '' }),
 })
+
+let merges = false // if `merge` is `auto`
+let switched = 0 // how often the switch was used
+
+/** Shows on the switch if ready tickets start by themselves. */
+function showAuto({ ready = false, autoStart = false, autoMerge = false }) {
+  merges = autoMerge
+  $('auto').disabled = !ready
+  $('auto').setAttribute('aria-checked', autoStart)
+  $('auto').querySelector('.state').textContent = autoStart ? 'On' : 'Off'
+}
+
+/** Changes the project in which the switch was clicked, also if the app shows another one meanwhile. */
+async function setAuto(from, on) {
+  await call('auto_start', { root: from, on })
+  switched++
+  if (from === root) showAuto({ ready: true, autoStart: on, autoMerge: merges })
+}
+
+$('auto').onclick = async () => {
+  const from = root
+  if ($('auto').getAttribute('aria-checked') !== 'true') {
+    return ask({
+      title: 'Start ready tickets automatically?', ok: 'Turn on',
+      body: [
+        el('div', { textContent: 'The factory starts the next ready ticket whenever a slot is free, until none is left. It doesn’t ask for each, and every ticket uses up your Claude usage. Tickets of outside authors still wait for you.' }),
+        merges ? el('div', { textContent: 'Merge is on auto too, so a ticket can go all the way to a merge with nobody looking.' }) : '',
+      ],
+      send: () => setAuto(from, true),
+    })
+  }
+  try {
+    await setAuto(from, false)
+    poll()
+  } catch (e) {
+    ask({ title: 'Turn auto start off?', ok: 'Turn off', body: [el('div', { textContent: 'Jobs that are under way go on.' })], send: () => setAuto(from, false) })
+    $('ask-error').textContent = String(e.message ?? e)
+  }
+}
 
 let noticeText = ''
 
@@ -507,7 +550,7 @@ const FIELDS = {
   'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge low-risk jobs with nobody looking.'],
   'Settings base': ['Base branch', null, 'Jobs start from it and merge into it.'],
   'Settings parallel': ['Jobs at once', ['1', '2', '3']],
-  'Settings next': ['Ready tickets', ['ask', 'auto'], 'ask: they wait until you start them. auto: they start by themselves when a slot is free, except those of outside authors. A change applies from the next factory command.'],
+  'Settings next': ['Auto start', ['ask', 'auto'], 'ask: ready tickets wait until you start them. auto: they start by themselves when a slot is free, except those of outside authors.'],
   'Settings watch': ['Watch', ['ask', 'auto'], 'auto: the factory watches every PR that waits, by itself.'],
   'Tickets source': ['Source', null, 'none, github, or the name of an MCP server such as linear.'],
   'Tickets project': ['Project', null, 'For GitHub: owner/repo, or empty for this repo.'],
