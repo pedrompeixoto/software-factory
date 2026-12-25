@@ -146,7 +146,7 @@ The dashboard is a desktop app with its own window, not a page in a browser. It 
 - **No server:** `python3`, the ports 8420 to 8429 and the copy of the page in `.factory/` go away. When a project moves to the app, the factory also stops the old server, if it still runs and answers with the project's `id`.
 - **Projects:** each project keeps its own board. The factory adds a project to a list in the user's own folder, outside any repo, when a skill first runs there. The app shows the projects on that list in one window, and says so if a folder is gone.
 - **Read-only at first,** as the dashboard is now. Buttons such as approve could come later: see the open questions.
-- **Outside text:** the interface can only ask for the board and the job files of a listed project. It can't run a command, and loads nothing from the network. Text is shown as text, never as HTML, and only `https://` links open, in the user's browser.
+- **Outside text:** the interface can only ask for the board and the job files of a listed project. It can't run a command, and loads nothing from the network, with one exception: when the user opens the dialog to review or watch a PR, the app asks GitHub for the repo's open PRs, through the user's own `gh`. Text is shown as text, never as HTML, and only `https://` links open, in the user's browser.
 
 The factory must work without the app: on a server, over SSH, or when it can't be downloaded. `/factory:board` then still shows the jobs in the session, and a failed download never stops a job.
 

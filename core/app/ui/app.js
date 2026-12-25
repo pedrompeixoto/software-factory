@@ -414,7 +414,7 @@ function ask({ title, ok, body, send, careful }) {
   $('ask-body').replaceChildren(...body)
   submit = send
   $('ask').showModal()
-  ;($('ask-body').querySelector('input, textarea') ?? $(careful ? 'ask-cancel' : 'ask-ok')).focus()
+  ;($('ask-body').querySelector('input, select, textarea') ?? $(careful ? 'ask-cancel' : 'ask-ok')).focus()
 }
 
 const field = (name, label, node, hint) => el('label', { className: 'wide' }, el('span', { textContent: label }), Object.assign(node, { name }), hint ? el('small', { textContent: hint }) : null)
@@ -437,14 +437,15 @@ async function askFor(job, command) {
 $('ask').querySelector('form').onsubmit = async (e) => {
   e.preventDefault()
   $('ask-ok').disabled = true
+  const sent = submit
   try {
-    await submit(Object.fromEntries(new FormData(e.target)))
-    $('ask').close()
+    await sent(Object.fromEntries(new FormData(e.target)))
+    if (submit === sent) $('ask').close()
     poll()
   } catch (error) {
-    $('ask-error').textContent = String(error.message ?? error)
+    if (submit === sent) $('ask-error').textContent = String(error.message ?? error)
   }
-  $('ask-ok').disabled = false
+  if (submit === sent) $('ask-ok').disabled = false // else another dialog is open by now
 }
 $('ask-cancel').onclick = () => $('ask').close()
 
@@ -464,15 +465,34 @@ $('intake').onclick = () => ask({
   send: () => inProject('act', { command: 'intake', target: '', words: '' }),
 })
 
-$('pr').onclick = () => ask({
-  title: 'A PR that the factory didn’t open', ok: 'Go on',
-  body: [
-    field('pr', 'Number or link', el('input', { autocomplete: 'off' })),
+$('pr').onclick = async () => {
+  const from = root // `poll` can show another project meanwhile, where the number is another PR
+  const option = (value, textContent) => el('option', { value, textContent })
+  const select = el('select', { required: true }, option('', 'Loading…'))
+  const status = el('small')
+  status.setAttribute('role', 'status')
+  const send = (f) => call('act', { root: from, command: f.command, target: f.pr, words: '' })
+  ask({ title: 'A PR that the factory didn’t open', ok: 'Go on', send, body: [
+    field('pr', 'Pull request', select), status,
     field('command', 'What to do', el('select', {}, el('option', { value: 'review-pr', textContent: 'Review it, and post the result' }), el('option', { value: 'watch-pr', textContent: 'Watch it: fix checks, conflicts and comments' }))),
     el('div', { textContent: 'Both may run its code on this computer, and post from your account. The factory never merges it.' }),
-  ],
-  send: (f) => inProject('act', { command: f.command, target: f.pr, words: '' }),
-})
+  ] })
+  $('ask-ok').disabled = true
+  status.textContent = 'Asking GitHub for the open PRs…'
+  try {
+    const list = await call('pulls', { root: from })
+    if (submit !== send) return // another dialog was opened meanwhile
+    status.textContent = list.length ? `${list.length} open ${list.length === 1 ? 'PR' : 'PRs'} to choose from.` : 'There is nothing to choose.'
+    select.replaceChildren(option('', list.length ? 'Choose a PR' : 'No open PRs that the factory didn’t open'),
+      ...list.map((pr) => option(pr.number, `#${pr.number} ${pr.title}`)))
+    $('ask-ok').disabled = !list.length
+  } catch (error) {
+    if (submit !== send) return
+    status.textContent = ''
+    select.replaceChildren(option('', 'The PRs couldn’t be loaded'))
+    $('ask-error').textContent = String(error.message ?? error)
+  }
+}
 
 let noticeText = ''
 

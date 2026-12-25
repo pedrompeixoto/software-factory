@@ -1,6 +1,7 @@
 //! The desktop app. Its interface can only ask for the board, the job files, the steps of a job's builder and the
 //! settings of a listed project, and leave requests for the Claude Code session that runs the factory there. The steps
-//! come from the builder's transcript in Claude Code's own folder. It runs no command of its own on a project.
+//! come from the builder's transcript in Claude Code's own folder. The only command of its own that it runs on a project
+//! lists the open PRs, with the user's `gh`, when the user opens the dialog to choose one.
 //! It also reads the transcripts of the other agents that are at work, only for their model.
 //! A thread notifies the user when a job of any listed project needs them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -10,7 +11,7 @@ use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
 use factory_core::text::clean;
-use factory_core::{Result, fail, github, models, rules, state, time};
+use factory_core::{Result, fail, github, models, review, rules, state, time};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -163,6 +164,12 @@ fn files(root: &str, id: &str) -> Result<Value> {
         out["agents.json"] = json!(Value::Object(agents).to_string());
     }
     Ok(out)
+}
+
+/// The open PRs that the factory didn't open. It asks GitHub, so the interface calls it only when the user wants to choose.
+#[tauri::command(async)]
+fn pulls(root: &str) -> Result<Vec<Value>> {
+    review::choices(&open(root)?)
 }
 
 /// A click of the user, which is as good as typing the command.
@@ -476,7 +483,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .setup(setup)
-        .invoke_handler(tauri::generate_handler![projects, forget, load, files, act, settings, save_settings, open_url, open_session])
+        .invoke_handler(tauri::generate_handler![projects, forget, load, files, pulls, act, settings, save_settings, open_url, open_session])
         .run(tauri::generate_context!());
     if let Err(e) = app {
         eprintln!("{e}");
@@ -508,6 +515,7 @@ mod tests {
         std::fs::write(p.config_path(), text).unwrap();
         let name = root.to_str().unwrap();
         assert!(load(name).is_err(), "it isn't on the list yet");
+        assert!(pulls(name).unwrap_err().contains("isn't on the list"), "it doesn't ask GitHub");
         project::register(&p, true).unwrap();
         assert_eq!(projects().unwrap()["projects"][0]["name"], "shop");
 
