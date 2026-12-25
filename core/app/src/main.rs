@@ -10,7 +10,7 @@ use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
 use factory_core::text::clean;
-use factory_core::{Result, fail, github, models, rules, state, time};
+use factory_core::{Result, fail, github, models, rules, state, tickets, time};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -151,7 +151,7 @@ fn act(root: &str, command: &str, target: &str, words: &str) -> Result<()> {
     }
     let mut target = target.trim().to_string();
     match command {
-        "next" => {}
+        "next" => return ask(&p, command, "", &tickets::how_many(words)?.to_string()),
         "intake" => {
             if p.config()?.get("source") == "none" {
                 return fail("No ticket tool is set yet. Choose a source under Tickets in Settings first.");
@@ -512,6 +512,16 @@ mod tests {
         assert_eq!(asked().len(), 1, "a second click does nothing");
         assert_eq!((&asked()[0]["target"], &asked()[0]["text"]), (&json!(""), &json!("")));
         std::fs::write(p.config_path(), text).unwrap();
+
+        let next = || project::requests(&p).unwrap().into_iter().filter(|r| r["command"] == "next").collect::<Vec<_>>();
+        for words in ["", "0", "51", "x"] {
+            assert!(act(name, "next", "", words).unwrap_err().contains("from 1 to 50"), "{words}");
+        }
+        assert!(next().is_empty());
+        act(name, "next", "x", " 3 ").unwrap();
+        act(name, "next", "", "3").unwrap();
+        assert_eq!(next().len(), 1, "a second click does nothing");
+        assert_eq!((&next()[0]["target"], &next()[0]["text"]), (&json!(""), &json!("3")));
 
         p.save("a", "spec.md", "Hi").unwrap();
         assert_eq!(files(name, "a").unwrap(), json!({ "spec.md": "Hi", "log.jsonl": p.read("a", "log.jsonl") }));

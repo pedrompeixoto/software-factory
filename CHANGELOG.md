@@ -2,6 +2,12 @@
 
 What changed for users in each version. The release workflow copies a version's section into its GitHub release.
 
+## Unreleased
+
+### New
+
+- **Start several jobs at once:** Start next in the app asks how many jobs to start, as `/factory:next <n>` does.
+
 ## 0.7.0: Pause, resume and stop jobs (2026-12-25)
 
 ### New

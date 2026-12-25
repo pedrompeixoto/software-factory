@@ -593,6 +593,31 @@ fn the_app_asks_for_new_tickets() {
 }
 
 #[test]
+fn the_app_starts_several_jobs() {
+    let start = |words: &str| {
+        let w = World::new(CONFIG);
+        let p = factory_core::project::Project { root: w.dir.join("app") };
+        w.run("next");
+        w.write("backlog.md", "# Backlog\n\n- [ ] Job one\n- [ ] Job two\n- [ ] Job three\n- [ ] Job four\n");
+        factory_core::project::request(&p, "next", "", words).unwrap();
+        let said = w.run("next").to_string();
+        assert_eq!(factory_core::project::requests(&p).unwrap().len(), 0, "{words}");
+        let board: Value = serde_json::from_str(&fs::read_to_string(w.file("board.json")).unwrap()).unwrap();
+        let ids: Vec<String> = board["jobs"].as_array().unwrap().iter().map(|j| j["id"].as_str().unwrap().into()).collect();
+        (ids, said)
+    };
+    assert_eq!(start("2").0, ["job-one", "job-two"]);
+    assert_eq!(start("").0, ["job-one"], "older apps don't say how many");
+    let (all, said) = start("9");
+    assert_eq!(all, ["job-one", "job-two", "job-three", "job-four"]);
+    assert!(!said.contains("From the app"), "{said}");
+    for words in ["0", "x"] {
+        let (none, said) = start(words);
+        assert!(none.is_empty() && said.contains("How many must be a number from 1 to 50."), "{said}");
+    }
+}
+
+#[test]
 fn a_list_of_tickets_names_the_command_to_run_next() {
     let w = World::new(&(CONFIG.to_string() + "\n## Tickets\n\n- source: linear\n- label: go\n"));
     let p = factory_core::project::Project { root: w.dir.join("app") };
@@ -600,6 +625,8 @@ fn a_list_of_tickets_names_the_command_to_run_next() {
     let text = |next: Value| next["actions"].as_array().unwrap().iter().find(|a| a["do"] == "list-tickets").unwrap()["text"].to_string();
     factory_core::project::request(&p, "next", "", "").unwrap();
     assert!(text(w.run("next")).contains("`factory take 1`"));
+    factory_core::project::request(&p, "next", "", "3").unwrap();
+    assert!(text(w.run("next")).contains("`factory take 3`"));
     assert!(text(w.run("take 3")).contains("`factory take 3`"));
     factory_core::project::request(&p, "intake", "", "").unwrap();
     assert!(text(w.run("next")).contains("`factory intake`"));

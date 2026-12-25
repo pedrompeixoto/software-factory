@@ -437,10 +437,18 @@ $('new').onclick = () => ask({
   send: (f) => inProject('act', { command: 'run', target: f.title, words: f.words }),
 })
 
-$('next').onclick = () => ask({
-  title: 'Start the next job?', ok: 'Start', body: [el('div', { textContent: 'It takes the first open line of .factory/backlog.md, after it looked for new tickets.' })],
-  send: () => inProject('act', { command: 'next', target: '', words: '' }),
-})
+$('next').onclick = () => {
+  const count = el('input', { type: 'number', min: 1, max: 50, step: 1, value: 1, autocomplete: 'off' })
+  ask({
+    title: 'Start the next jobs?', ok: 'Start',
+    body: [
+      field('words', 'How many jobs', count, 'From 1 to 50. Jobs that find no free slot wait in the queue.'),
+      el('div', { textContent: 'It takes the first open lines of .factory/backlog.md, after it looked for new tickets.' }),
+    ],
+    send: (f) => inProject('act', { command: 'next', target: '', words: f.words }),
+  })
+  count.select() // so that typing 3 gives 3, and not 13
+}
 
 $('intake').onclick = () => ask({
   title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it.' })],

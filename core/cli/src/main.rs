@@ -68,7 +68,7 @@ fn run(args: &[&str]) -> Result<()> {
         }),
         ["take"] => go(|e| tickets::take(e, 1)),
         ["take", n] => {
-            let n: usize = n.parse().ok().filter(|n| (1..=50).contains(n)).ok_or("How many must be a number from 1 to 50.")?;
+            let n = tickets::how_many(n)?;
             go(|e| tickets::take(e, n))
         }
         ["intake"] => go(tickets::intake),
