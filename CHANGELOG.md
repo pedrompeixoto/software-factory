@@ -2,9 +2,22 @@
 
 What changed for users in each version. The release workflow copies a version's section into its GitHub release. Changes that aren't released yet are in [`changelog/`](changelog/).
 
+## 0.8.0: Start ready tickets automatically (2026-12-25)
+
+### New
+
+- **Start ready tickets automatically:** with the new setting `next: auto`, the factory starts the next ready ticket by itself whenever a slot is free. It is `ask` by default, so nothing changes until you turn it on. The Auto start switch at the top of the app shows if it is on, and turns it on or off. (#68)
+- **Start several jobs at once:** Start next in the app asks how many jobs to start, as `/factory:next <n>` does. (#65)
+- **The model on the card:** in the app, a job's card shows which Claude model works on it now, such as "Opus 5.6". (#64)
+
+### Changed
+
+- **Choose a PR from a list:** in the app, the button Outside PR is now Review / watch PR. Its dialog lists the repo's open PRs that the factory didn't open, instead of asking for a number or link. (#69)
+
 ### Fixed
 
-- **A connected session stays connected after a click:** the app no longer says that no session is connected while the session picks up your request. (#60)
+- **A ticket's title can no longer hide that its author is an outsider.** With `merge: auto`, a title that copied the factory's own words could get around the rule that such a ticket waits for you. (#68)
+- **A connected session stays connected after a click:** the app no longer says that no session is connected while the session picks up your request. (#66)
 
 ## 0.7.0: Pause, resume and stop jobs (2026-12-25)
 
