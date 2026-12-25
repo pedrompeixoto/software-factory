@@ -49,7 +49,7 @@ Rules that a change must not break:
 - Stages, verdict words, job file names, settings and `board.json` fields are shared by the program, the app, agents, skills and README. Change one, and search for it everywhere.
 - Projects already have a `.claude/factory.md`. A missing setting or section needs a safe default in `core/lib/src/config.rs`.
 - A rule goes in `core/lib/`, with a test, and not in a prompt. An agent's file and a `person.json` entry are the only things that the program takes as an answer.
-- Update `README.md` when a command, setting or behavior changes, and add a line under "Unreleased" in `CHANGELOG.md`.
+- Update `README.md` when a command, setting or behavior changes, and add a new file in `changelog/`, as `changelog/README.md` says. Don't edit `CHANGELOG.md` outside a release.
 
 ## Style
 

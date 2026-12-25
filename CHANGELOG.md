@@ -1,6 +1,10 @@
 # Changelog
 
-What changed for users in each version. The release workflow copies a version's section into its GitHub release.
+What changed for users in each version. The release workflow copies a version's section into its GitHub release. Changes that aren't released yet are in [`changelog/`](changelog/).
+
+### Fixed
+
+- **A connected session stays connected after a click:** the app no longer says that no session is connected while the session picks up your request. (#60)
 
 ## Unreleased
 

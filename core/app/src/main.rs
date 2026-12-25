@@ -1,7 +1,7 @@
 //! The desktop app. Its interface can only ask for the board, the job files, the steps of a job's builder and the
 //! settings of a listed project, and leave requests for the Claude Code session that runs the factory there. The steps
 //! come from the builder's transcript in Claude Code's own folder. It runs no command of its own on a project.
-//! To show the model of an agent that is still running, it also reads that agent's transcript.
+//! It also reads the transcripts of the other agents that are at work, only for their model.
 //! A thread notifies the user when a job of any listed project needs them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -33,7 +33,7 @@ const FILES: [&str; 13] = [
     "log.jsonl",
 ];
 
-/// What was read of the builders' transcripts. It stays in memory, so that a poll reads only new lines.
+/// What was read of the agents' transcripts. It stays in memory, so that a poll reads only new lines.
 static READERS: LazyLock<Mutex<Readers>> = LazyLock::new(|| Mutex::new(Readers::new(activity::claude_home())));
 
 fn readers() -> MutexGuard<'static, Readers> {
@@ -99,17 +99,40 @@ fn builders(p: &Project, all: &Value) -> Value {
     out
 }
 
-/// `builders` isn't part of the jobs, since the interface draws the board again when those change.
+/// The short names of the models that work on each job now, each once. A job without a known one is left out.
+fn models_at_work(p: &Project, all: &Value) -> Value {
+    let mut readers = readers();
+    let mut out = json!({});
+    for job in board::jobs(all) {
+        let id = text(job, "id");
+        let mut names: Vec<String> = Vec::new();
+        for agent in activity::all_at_work(p, job) {
+            let Some(name) = readers.read(p, id, &agent).and_then(|r| r.model()).map(models::short) else { continue };
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if !names.is_empty() {
+            out[id] = json!(names);
+        }
+    }
+    out
+}
+
+/// `builders` and `models` aren't part of the jobs, since the interface draws the board again when those change.
 #[tauri::command(async)]
 fn load(root: &str) -> Result<Value> {
     let p = open(root)?;
     let mut all = p.board()?;
     let builders = builders(&p, &all);
+    let models = models_at_work(&p, &all);
     for job in all["jobs"].as_array_mut().into_iter().flatten() {
         let can = rules::commands(text(job, "stage"), text(job, "reason"), job["external"] == true, !job["watch"].is_null(), job["auto"] == true);
         job["commands"] = json!(can);
     }
-    Ok(json!({ "jobs": all["jobs"], "builders": builders, "connected": state::listening(&p), "requests": project::requests(&p)?, "ready": p.config_path().exists() }))
+    Ok(
+        json!({ "jobs": all["jobs"], "builders": builders, "models": models, "connected": state::listening(&p), "requests": project::requests(&p)?, "ready": p.config_path().exists() }),
+    )
 }
 
 /// The files of one job, by name, and the steps of its builder.
@@ -554,6 +577,22 @@ mod tests {
         assert_eq!(load(name).unwrap()["builders"], json!({}));
         assert_eq!(files(name, "a").unwrap()["steps"], json!(list), "the list stays after the build");
         assert!(!p.job("a").join("steps").exists());
+
+        let reply = |model: &str| json!({ "type": "assistant", "message": { "model": model } }).to_string() + "\n";
+        let reviewers = json!({ "review-ui-ux": { "agent": "r1", "session": "s1" }, "review-code": { "agent": "r2", "session": "s1" }, "builder": builder });
+        p.save_run("a", &json!({ "step": "review", "agents": reviewers })).unwrap();
+        p.change("start", "a", "reviewing", &[]).unwrap();
+        std::fs::write(folder.join("agent-r1.jsonl"), line("user", "2026-01-01T11:00:00Z", json!("CONFIG: x"))).unwrap();
+        assert_eq!(load(name).unwrap()["models"], json!({}), "no reviewer has replied yet");
+        std::fs::write(folder.join("agent-r1.jsonl"), reply("claude-sonnet-5-20260101")).unwrap();
+        std::fs::write(folder.join("agent-r2.jsonl"), reply("claude-sonnet-5")).unwrap();
+        let now = load(name).unwrap();
+        assert_eq!(now["models"], json!({ "a": ["Sonnet 5"] }), "two reviewers on the same model");
+        assert!(!now["jobs"].to_string().contains("onnet"), "the board isn't drawn again for a model");
+        std::fs::write(folder.join("agent-r2.jsonl"), reply("claude-sonnet-5") + &reply("claude-opus-5-6")).unwrap();
+        assert_eq!(load(name).unwrap()["models"], json!({ "a": ["Sonnet 5", "Opus 5.6"] }));
+        p.change("stop", "a", "paused", &[]).unwrap();
+        assert_eq!(load(name).unwrap()["models"], json!({}), "nobody works on a paused job");
 
         let kept = r#"{ "build": { "agent": "builder", "id": "a1", "session": "s1", "model": null }, "odd": 1 }"#;
         p.save("a", "agents.json", kept).unwrap();
