@@ -1302,7 +1302,9 @@ impl Engine {
                 "stop" => self.stop(target),
                 "start" => self.need(target, "start").and_then(|_| self.start_auto(target)),
                 "run" => self.add(target, words, None).map(drop),
-                "next" => tickets::take(self, 1),
+                // Older apps don't say how many.
+                "next" if words.is_empty() => tickets::take(self, 1),
+                "next" => tickets::how_many(words).and_then(|n| tickets::take(self, n)),
                 "intake" => tickets::intake(self),
                 "watch" => watch::start(self, target),
                 "stop-watch" => watch::stop(self, target),
