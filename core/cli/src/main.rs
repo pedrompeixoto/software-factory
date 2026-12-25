@@ -204,8 +204,16 @@ fn wait() -> Result<()> {
     let me = std::process::id();
     project::write_json(&beat, &json!({ "at": time::now(), "pid": me }))?;
     loop {
+        if std::os::unix::process::parent_id() != parent {
+            // The session was closed. The file may belong to another session by now.
+            if project::read_json(&beat, json!({})).is_ok_and(|now| now["pid"] == me) {
+                let _ = std::fs::remove_file(&beat);
+            }
+            return Ok(());
+        }
         if !project::requests(&project)?.is_empty() {
-            let _ = std::fs::remove_file(&beat);
+            // The session wakes up when this ends. It is still connected, but doesn't listen until it runs this again.
+            project::write_json(&beat, &json!({ "woke": time::now() }))?;
             println!("The app asked for something. Start `factory wait` in the background again, then run `factory next`.");
             return Ok(());
         }
@@ -213,10 +221,6 @@ fn wait() -> Result<()> {
         if now["pid"].is_u64() && now["pid"] != me && time::now() - now["at"].as_i64().unwrap_or(0) < 10 {
             println!("Another `factory wait` took over. There is nothing to do.");
             return Ok(());
-        }
-        if std::os::unix::process::parent_id() != parent {
-            let _ = std::fs::remove_file(&beat);
-            return Ok(()); // the session was closed
         }
         project::write_json(&beat, &json!({ "at": time::now(), "pid": me }))?;
         std::thread::sleep(Duration::from_secs(2));
