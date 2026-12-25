@@ -11,7 +11,7 @@ use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
 use factory_core::text::clean;
-use factory_core::{Result, fail, github, models, review, rules, state, time};
+use factory_core::{Result, fail, github, models, review, rules, state, tickets, time};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -131,9 +131,11 @@ fn load(root: &str) -> Result<Value> {
         let can = rules::commands(text(job, "stage"), text(job, "reason"), job["external"] == true, !job["watch"].is_null(), job["auto"] == true);
         job["commands"] = json!(can);
     }
-    Ok(
-        json!({ "jobs": all["jobs"], "builders": builders, "models": models, "connected": state::listening(&p), "requests": project::requests(&p)?, "ready": p.config_path().exists() }),
-    )
+    let config = p.config().unwrap_or_else(|_| Config::parse(""));
+    Ok(json!({
+        "jobs": all["jobs"], "builders": builders, "models": models, "connected": state::listening(&p), "requests": project::requests(&p)?,
+        "ready": p.config_path().exists(), "autoStart": config.auto_next(), "autoMerge": config.auto_merge()
+    }))
 }
 
 /// The files of one job, by name, and the steps of its builder.
@@ -181,7 +183,7 @@ fn act(root: &str, command: &str, target: &str, words: &str) -> Result<()> {
     }
     let mut target = target.trim().to_string();
     match command {
-        "next" => {}
+        "next" => return ask(&p, command, "", &tickets::how_many(words)?.to_string()),
         "intake" => {
             if p.config()?.get("source") == "none" {
                 return fail("No ticket tool is set yet. Choose a source under Tickets in Settings first.");
@@ -235,7 +237,7 @@ fn settings(root: &str) -> Result<Value> {
 #[tauri::command(async)]
 fn save_settings(root: &str, before: &str, words: &str, changes: Vec<(String, String, String)>) -> Result<()> {
     let p = open(root)?;
-    let _lock = p.lock()?;
+    let lock = p.lock()?;
     let now = std::fs::read_to_string(p.config_path()).map_err(|e| e.to_string())?;
     if now != before {
         return fail("The file was changed meanwhile. Close the settings and open them again.");
@@ -247,7 +249,35 @@ fn save_settings(root: &str, before: &str, words: &str, changes: Vec<(String, St
     for (section, key, value) in &changes {
         new = config::set(&new, section, key, value)?;
     }
-    if new == now { Ok(()) } else { project::write(&p.config_path(), &new) }
+    if new != now {
+        project::write(&p.config_path(), &new)?;
+    }
+    drop(lock);
+    look_again(&p, &now, &new)
+}
+
+/// If auto start was just turned on, wakes the session, so that it doesn't begin only with the next command.
+fn look_again(p: &Project, before: &str, now: &str) -> Result<()> {
+    if Config::parse(now).auto_next() && !Config::parse(before).auto_next() { ask(p, "look", "", "") } else { Ok(()) }
+}
+
+/// The switch for `next`. It changes only that line of the settings.
+#[tauri::command(async)]
+fn auto_start(root: &str, on: bool) -> Result<()> {
+    let p = open(root)?;
+    let lock = p.lock()?;
+    let now = std::fs::read_to_string(p.config_path()).map_err(|_| "This project has no settings yet. Run /factory:init in Claude Code first.".to_string())?;
+    let config = Config::parse(&now);
+    if on && config.get("source") == "none" {
+        return fail("No ticket tool is set yet. Choose a source under Tickets in Settings first.");
+    }
+    if config.auto_next() == on {
+        return Ok(());
+    }
+    let new = config::set(&now, "Settings", "next", if on { "auto" } else { "ask" })?;
+    project::write(&p.config_path(), &new)?;
+    drop(lock);
+    look_again(&p, &now, &new)
 }
 
 fn start(program: &str, arg: &str) -> Result<()> {
@@ -483,7 +513,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .setup(setup)
-        .invoke_handler(tauri::generate_handler![projects, forget, load, files, pulls, act, settings, save_settings, open_url, open_session])
+        .invoke_handler(tauri::generate_handler![projects, forget, load, files, pulls, act, settings, save_settings, auto_start, open_url, open_session])
         .run(tauri::generate_context!());
     if let Err(e) = app {
         eprintln!("{e}");
@@ -543,6 +573,16 @@ mod tests {
         assert_eq!(asked().len(), 1, "a second click does nothing");
         assert_eq!((&asked()[0]["target"], &asked()[0]["text"]), (&json!(""), &json!("")));
         std::fs::write(p.config_path(), text).unwrap();
+
+        let next = || project::requests(&p).unwrap().into_iter().filter(|r| r["command"] == "next").collect::<Vec<_>>();
+        for words in ["", "0", "51", "x"] {
+            assert!(act(name, "next", "", words).unwrap_err().contains("from 1 to 50"), "{words}");
+        }
+        assert!(next().is_empty());
+        act(name, "next", "x", " 3 ").unwrap();
+        act(name, "next", "", "3").unwrap();
+        assert_eq!(next().len(), 1, "a second click does nothing");
+        assert_eq!((&next()[0]["target"], &next()[0]["text"]), (&json!(""), &json!("3")));
 
         p.save("a", "spec.md", "Hi").unwrap();
         assert_eq!(files(name, "a").unwrap(), json!({ "spec.md": "Hi", "log.jsonl": p.read("a", "log.jsonl") }));
@@ -610,6 +650,24 @@ mod tests {
         assert!(save_settings(name, text, text, change("always")).is_err());
         save_settings(name, text, text, change("auto")).unwrap();
         assert_eq!(settings(name).unwrap()["text"], text.replace("ask", "auto"));
+
+        let looks = || project::requests(&p).unwrap().iter().filter(|r| r["command"] == "look").count();
+        let read = || std::fs::read_to_string(p.config_path()).unwrap();
+        assert_eq!((&load(name).unwrap()["autoStart"], &load(name).unwrap()["autoMerge"]), (&json!(false), &json!(true)));
+        assert!(auto_start(name, true).unwrap_err().contains("No ticket tool"));
+        let text = "# X\n\n## Settings\n\n- merge: ask\n- next: ask\n\nProse.\n\n## Tickets\n\n- source: github\n";
+        std::fs::write(p.config_path(), text).unwrap();
+        auto_start(name, false).unwrap();
+        assert_eq!((read(), looks()), (text.to_string(), 0), "it was off already");
+        auto_start(name, true).unwrap();
+        auto_start(name, true).unwrap();
+        assert_eq!((read(), looks()), (text.replace("next: ask", "next: auto"), 1), "only that line, and the session looks once");
+        assert_eq!(load(name).unwrap()["autoStart"], json!(true));
+        std::fs::write(p.path("requests.json"), "[]").unwrap();
+        auto_start(name, false).unwrap();
+        assert_eq!((read(), looks()), (text.to_string(), 0));
+        save_settings(name, text, text, vec![("Settings".into(), "next".into(), "auto".into())]).unwrap();
+        assert_eq!(looks(), 1, "the settings do the same");
         for url in ["http://x.y", "file:///etc/passwd", "https://x y", "--version"] {
             assert!(open_url(url).is_err());
         }

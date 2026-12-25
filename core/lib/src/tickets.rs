@@ -169,10 +169,16 @@ pub fn intake(e: &mut Engine) -> Result<()> {
 }
 
 /// The job of a ticket. A job that the user stopped counts only with `stopped`.
-fn job_of(e: &Engine, ticket: &str, stopped: bool) -> Result<Option<Value>> {
+pub fn job_of(e: &Engine, ticket: &str, stopped: bool) -> Result<Option<Value>> {
     let all = e.project.board()?;
     let mut jobs = board::jobs(&all).iter().filter(|j| stopped || j["stage"] != "stopped");
     Ok(jobs.find(|j| text(&j["ticket"], "id").eq_ignore_ascii_case(ticket)).cloned())
+}
+
+/// How many jobs to start, as the user wrote it.
+pub fn how_many(words: &str) -> Result<usize> {
+    let n = words.trim().parse().ok().filter(|n| (1..=50).contains(n));
+    n.ok_or_else(|| "How many must be a number from 1 to 50.".into())
 }
 
 /// `/factory:next`: starts the first lines of the backlog that wait.
@@ -359,5 +365,15 @@ mod tests {
             assert_eq!(of_line(line), None, "{line}");
         }
         assert_eq!(unchecked("# B\n- [x] a\n- [ ] b\n  - [ ] c\n"), ["- [ ] b"]);
+    }
+
+    #[test]
+    fn reads_how_many() {
+        for (words, n) in [("1", 1), ("50", 50), (" 3 ", 3)] {
+            assert_eq!(how_many(words), Ok(n), "{words}");
+        }
+        for words in ["", " ", "0", "51", "-1", "1.5", "x"] {
+            assert_eq!(how_many(words), Err("How many must be a number from 1 to 50.".into()), "{words}");
+        }
     }
 }

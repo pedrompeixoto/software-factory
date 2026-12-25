@@ -114,6 +114,7 @@ function show(next) {
   root = next
   lastBoard = ''
   jobs = []
+  $('auto').disabled = true // until it shows this project's setting
   if ($('dialog').open) $('dialog').close()
 }
 
@@ -338,14 +339,17 @@ async function poll() {
     $('empty').textContent = root ? 'No jobs yet. Start one with New job.' : 'No projects yet. Type /factory:init in Claude Code to add one.'
     for (const id of ['new', 'next', 'intake', 'pr', 'settings']) $(id).disabled = !root
     if (!root) {
+      showAuto({})
       $('board').replaceChildren()
       $('empty').hidden = false
       $('status').textContent = ''
       return
     }
+    const before = switched
     const data = await inProject('load')
     if (from !== root) return // the user chose another project meanwhile
     ;({ connected, requests, builders, models } = data)
+    if (before === switched) showAuto(data) // or else it was read before the click
     showNotice(data)
     const text = JSON.stringify([data.jobs, requests])
     if (text !== lastBoard) {
@@ -455,13 +459,21 @@ $('new').onclick = () => ask({
   send: (f) => inProject('act', { command: 'run', target: f.title, words: f.words }),
 })
 
-$('next').onclick = () => ask({
-  title: 'Start the next job?', ok: 'Start', body: [el('div', { textContent: 'It takes the first open line of .factory/backlog.md, after it looked for new tickets.' })],
-  send: () => inProject('act', { command: 'next', target: '', words: '' }),
-})
+$('next').onclick = () => {
+  const count = el('input', { type: 'number', min: 1, max: 50, step: 1, value: 1, autocomplete: 'off' })
+  ask({
+    title: 'Start the next jobs?', ok: 'Start',
+    body: [
+      field('words', 'How many jobs', count, 'From 1 to 50. Jobs that find no free slot wait in the queue.'),
+      el('div', { textContent: 'It takes the first open lines of .factory/backlog.md, after it looked for new tickets.' }),
+    ],
+    send: (f) => inProject('act', { command: 'next', target: '', words: f.words }),
+  })
+  count.select() // so that typing 3 gives 3, and not 13
+}
 
 $('intake').onclick = () => ask({
-  title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it.' })],
+  title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it, unless Auto start is on.' })],
   send: () => inProject('act', { command: 'intake', target: '', words: '' }),
 })
 
@@ -471,7 +483,10 @@ $('pr').onclick = async () => {
   const select = el('select', { required: true }, option('', 'Loading…'))
   const status = el('small')
   status.setAttribute('role', 'status')
-  const send = (f) => call('act', { root: from, command: f.command, target: f.pr, words: '' })
+  const send = async (f) => {
+    if (!f.pr) throw new Error('Choose a PR first.') // the form doesn't check `required`
+    await call('act', { root: from, command: f.command, target: f.pr, words: '' })
+  }
   ask({ title: 'A PR that the factory didn’t open', ok: 'Go on', send, body: [
     field('pr', 'Pull request', select), status,
     field('command', 'What to do', el('select', {}, el('option', { value: 'review-pr', textContent: 'Review it, and post the result' }), el('option', { value: 'watch-pr', textContent: 'Watch it: fix checks, conflicts and comments' }))),
@@ -491,6 +506,45 @@ $('pr').onclick = async () => {
     status.textContent = ''
     select.replaceChildren(option('', 'The PRs couldn’t be loaded'))
     $('ask-error').textContent = String(error.message ?? error)
+  }
+}
+
+let merges = false // if `merge` is `auto`
+let switched = 0 // how often the switch was used
+
+/** Shows on the switch if ready tickets start by themselves. */
+function showAuto({ ready = false, autoStart = false, autoMerge = false }) {
+  merges = autoMerge
+  $('auto').disabled = !ready
+  $('auto').setAttribute('aria-checked', autoStart)
+  $('auto').querySelector('.state').textContent = autoStart ? 'On' : 'Off'
+}
+
+/** Changes the project in which the switch was clicked, also if the app shows another one meanwhile. */
+async function setAuto(from, on) {
+  await call('auto_start', { root: from, on })
+  switched++
+  if (from === root) showAuto({ ready: true, autoStart: on, autoMerge: merges })
+}
+
+$('auto').onclick = async () => {
+  const from = root
+  if ($('auto').getAttribute('aria-checked') !== 'true') {
+    return ask({
+      title: 'Start ready tickets automatically?', ok: 'Turn on',
+      body: [
+        el('div', { textContent: 'The factory starts the next ready ticket whenever a slot is free, until none is left. It doesn’t ask for each, and every ticket uses up your Claude usage. Tickets of outside authors still wait for you.' }),
+        merges ? el('div', { textContent: 'Merge is on auto too, so a ticket can go all the way to a merge with nobody looking.' }) : '',
+      ],
+      send: () => setAuto(from, true),
+    })
+  }
+  try {
+    await setAuto(from, false)
+    poll()
+  } catch (e) {
+    ask({ title: 'Turn auto start off?', ok: 'Turn off', body: [el('div', { textContent: 'Jobs that are under way go on.' })], send: () => setAuto(from, false) })
+    $('ask-error').textContent = String(e.message ?? e)
   }
 }
 
@@ -519,6 +573,7 @@ const FIELDS = {
   'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge low-risk jobs with nobody looking.'],
   'Settings base': ['Base branch', null, 'Jobs start from it and merge into it.'],
   'Settings parallel': ['Jobs at once', ['1', '2', '3']],
+  'Settings next': ['Auto start', ['ask', 'auto'], 'ask: ready tickets wait until you start them. auto: they start by themselves when a slot is free, except those of outside authors.'],
   'Settings watch': ['Watch', ['ask', 'auto'], 'auto: the factory watches every PR that waits, by itself.'],
   'Tickets source': ['Source', null, 'none, github, or the name of an MCP server such as linear.'],
   'Tickets project': ['Project', null, 'For GitHub: owner/repo, or empty for this repo.'],

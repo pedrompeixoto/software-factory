@@ -40,7 +40,7 @@ The first command downloads the factory's program from this repo's releases to `
 | `/factory:run <description>` | Creates a job from a description and takes it through the loop. |
 | `/factory:run <ticket>` | Creates a job from a ticket: `#12`, `ENG-12` or its link |
 | `/factory:next [n]` | Adds new tickets to `.factory/backlog.md`, if you connected a tool, and starts its first `n` unchecked lines |
-| `/factory:intake` | Takes in new labelled tickets. Also runs by itself every hour (the intake frequency is configurable) |
+| `/factory:intake` | Takes in new labelled tickets, and builds none of them unless [`next`](#starting-tickets-automatically) is `auto`. Also runs by itself every hour (the intake frequency is configurable) |
 | `/factory:answer <job-id> <answer>` | Answers the questions of a job that needs your input |
 | `/factory:approve <job-id>` | Merges a job that is waiting for your review |
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
@@ -67,12 +67,13 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 `/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
 
-- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next, Get tickets and Review / watch PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. Review / watch PR lists the repo's open PRs that the factory didn't open, so that you can choose one. A click counts as your approval, as typing the command does.
+- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next, Get tickets and Review / watch PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. Start next asks how many jobs to start. Review / watch PR lists the repo's open PRs that the factory didn't open, so that you can choose one. A click counts as your approval, as typing the command does.
+- **Auto start** is a switch at the top. It shows if [ready tickets start by themselves](#starting-tickets-automatically) in this project, and turns that on or off.
 - **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it. A busy session takes a request after its current step. If it hasn't come back after 10 minutes, the app says that no session is connected.
 - **What a builder is doing:** while it works, the job's card shows its current step, such as "Running `npm test` · 4 min", and says when nothing has happened for 5 minutes. Steps, in the job's details, lists what it did. The app reads this from Claude Code's own transcript on this computer. It can show private values, such as the arguments of a command, but it is never published. The list is gone once Claude Code deletes the transcript, if you stop the job, or if you pause it during a build.
 - **Which model works on a job:** the job's card shows the Claude model of the agent that works on it now, such as "Opus 5.6". A review can show more than one. Nothing shows until the model is known, which is after the agent's first reply.
-- **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
+- **Settings** and the Auto start switch change `.claude/factory.md` in your main checkout. Commit the file afterwards.
 - **A job's details** show its files, and under Agents the agent and the Claude model of each step. The model comes from Claude Code's own transcripts on this computer. If it can't be read there, only the agent shows.
 - **It notifies you when a job needs you,** in any project on its list. This works only while the app is open, also when it is minimized. macOS asks for your permission first. To turn it off, use the notification settings of your system.
 - **It opens no port, and loads nothing from the network,** with one exception: when you open the Review / watch PR dialog, it asks GitHub for the repo's open PRs, through your own `gh`. Links open in your browser.
@@ -128,13 +129,36 @@ claude mcp add --transport http linear https://mcp.linear.app/mcp
 claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 ```
 
-- **Automatic intake** looks for new tickets every hour. It takes open ones with the `software-factory` label that nobody has started, adds them to the backlog, and checks if each is ready. Clear ones wait under "Ready" for `/factory:next`. Unclear ones wait with questions. It never starts a build. Set another `label` or interval (`intake: 15m`, or `off`) in the settings, or run `/factory:intake` to look now.
+- **Automatic intake** looks for new tickets every hour. It takes open ones with the `software-factory` label that nobody has started, adds them to the backlog, and checks if each is ready. Clear ones wait under "Ready" for `/factory:next`. Unclear ones wait with questions. It starts a build only with [`next: auto`](#starting-tickets-automatically). Set another `label` or interval (`intake: 15m`, or `off`) in the settings, or run `/factory:intake` to look now.
 - **The schedule lives in your Claude Code session.** Any factory command except `board` and `init` starts it, and it stops when the session closes. Use auto mode for it: otherwise a run stops at the first permission prompt until you answer.
 - **A ticket that you send needs no label**: `/factory:run ENG-12`, or a line that you add to the backlog.
 - **Unclear tickets** wait for your answer. Use `/factory:answer`, or edit the ticket and run `/factory:answer <job-id>` alone. Questions are never posted on the ticket.
 - **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory notices only while it [watches that PR](#watching-a-pr). Otherwise it doesn't mark a ticket in Linear, Jira or another tool done. The default is `no`: tickets are read and never changed.
 - Only the title and description are read, not comments or attachments.
 - **Tickets can come from strangers.** On a public repo anyone can write an issue, and can edit it after you label it. Agents are told to treat tickets as data and to leave merging an outsider's issue to you, even with `merge: auto`, but models can be fooled. Read an issue before you label it.
+
+### Starting tickets automatically
+
+By default, a ticket that is ready waits until you start it. Turn on Auto start in the app, or set `next: auto` under `## Settings` in `.claude/factory.md`. Then the factory starts the next one by itself whenever a slot is free, until none is left:
+
+```md
+## Settings
+
+- next: auto
+```
+
+- **It is off by default:** `next` is `ask` until you change it.
+- **`parallel` is the limit** of jobs at once. Jobs that are already queued, such as your own, go first. Then it takes the tickets in the order of the backlog.
+- **It doesn't start** lines that you wrote by hand without a ticket, or tickets of outside authors. Start those yourself, with `/factory:next` or in the app.
+- **A job that waits for you frees its slot,** so the next ticket starts, and several PRs can wait for you at once. A fix for a [watched PR](#watching-a-pr) needs a slot too, so it can take longer.
+- **It works only while a Claude Code session with the factory is open.**
+
+Before you turn it on, know that:
+
+- **It uses up your Claude usage without asking for each ticket.** Every ready ticket is planned, built and reviewed.
+- **With `merge: auto`, a ticket can go all the way to a merge with nobody looking.**
+
+To hold one ticket back, pause its job. Closing the ticket or removing its label isn't enough once it was taken in. To end the mode, turn Auto start off, or set `next: ask`. Jobs that are under way go on. If you edit the file by hand, the change applies from the next factory command.
 
 ## Watching a PR
 

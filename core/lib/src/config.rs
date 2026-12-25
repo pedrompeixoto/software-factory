@@ -28,7 +28,7 @@ fn valid(section: &str, key: &str, value: &str) -> bool {
         return ["default", "opus", "sonnet", "haiku", "fable"].contains(&value);
     }
     match key {
-        "merge" | "watch" => ["ask", "auto"].contains(&value),
+        "merge" | "next" | "watch" => ["ask", "auto"].contains(&value),
         "base" => valid_branch(value),
         "parallel" => ["1", "2", "3"].contains(&value),
         "source" | "project" | "label" => !value.is_empty(),
@@ -70,7 +70,8 @@ impl Config {
                 got.push((at, clean(key).trim().to_string(), clean(value).trim().to_string()));
             }
         }
-        let mut keys = vec![("Settings", "merge", "ask"), ("Settings", "base", "main"), ("Settings", "parallel", "3"), ("Settings", "watch", "ask")];
+        let mut keys =
+            vec![("Settings", "merge", "ask"), ("Settings", "base", "main"), ("Settings", "parallel", "3"), ("Settings", "next", "ask"), ("Settings", "watch", "ask")];
         keys.extend(AGENTS.map(|a| ("Models", a, "default")));
         keys.extend([
             ("Tickets", "source", "none"),
@@ -113,6 +114,11 @@ impl Config {
 
     pub fn auto_merge(&self) -> bool {
         self.get("merge") == "auto"
+    }
+
+    /// If ready tickets start by themselves.
+    pub fn auto_next(&self) -> bool {
+        self.get("next") == "auto"
     }
 
     pub fn parallel(&self) -> usize {
@@ -229,6 +235,20 @@ mod tests {
         assert_eq!((both.model("intake"), both.get("intake")), (Some("opus"), "15m"));
         let empty = Config::parse("");
         assert_eq!((empty.get("merge"), empty.get("source"), empty.get("intake")), ("ask", "none", "1h"));
+    }
+
+    #[test]
+    fn only_the_user_turns_on_next() {
+        for text in ["", TEXT, "## Settings\n- next: always\n", "## Settings\n- next:\n", "## Tickets\n- next: auto\n", "## Settings\n<!-- - next: auto -->\n"] {
+            let c = Config::parse(text);
+            assert_eq!((c.get("next"), c.auto_next()), ("ask", false), "{text}");
+        }
+        let new = set(TEXT, "Settings", "next", "auto").unwrap();
+        assert!(Config::parse(&new).auto_next());
+        assert!(!Config::parse(&set(&new, "Settings", "next", "ask").unwrap()).auto_next());
+        for bad in ["yes", "", "AUTO", "3"] {
+            assert!(set(TEXT, "Settings", "next", bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
