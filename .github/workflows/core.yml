@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # core-macos.yml runs the same job on macOS.
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        default: ubuntu-latest
 permissions:
   contents: read
 # Runs that share a group cancel each other, even while they wait. So each push to main gets its own group, and only the
@@ -14,10 +20,8 @@ env:
   APP_LIBS: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # The input is empty on a push or pull request.
+    runs-on: ${{ inputs.os || 'ubuntu-latest' }}
     timeout-minutes: 30
     defaults:
       run:
