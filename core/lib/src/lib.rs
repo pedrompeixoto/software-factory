@@ -7,6 +7,7 @@ pub mod engine;
 pub mod git;
 pub mod github;
 pub mod guard;
+pub mod models;
 pub mod project;
 pub mod review;
 pub mod rules;

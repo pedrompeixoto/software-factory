@@ -543,11 +543,19 @@ document.addEventListener('click', (e) => {
 
 let open = null // { id, file, text, files, facts }
 
+/** The steps that an agent does: name, key in agents.json, agent, the file that it writes, and the round. */
+const agentSteps = (job) => [
+  ['Intake', 'intake', 'intake', 'intake.md'], ['Plan', 'plan', 'planner', 'spec.md'], ['Build', 'build', 'builder', 'build.md'],
+  ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) =>
+    [name, `round-${i + 1}/review-${key}`, `review-${key}`, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
+  ['Approve', 'approve', 'approver', 'decision.md'],
+]
+
 const pathsOf = (job) => [
   ['Comment', 'comment.md'], ['Pull request', 'pr.md'],
   ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Steps', 'steps'], ['Build', 'build.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
-  ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Log', 'log.jsonl'],
+  ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Agents', 'agents.json'], ['Log', 'log.jsonl'],
 ]
 
 /** Replaces the content of a part of the panel. Focus stays on the same item, or goes to Close if that is gone. */
@@ -606,6 +614,7 @@ async function loadFiles() {
   if (!job) return
   showFacts(job)
   const all = await inProject('files', { id: job.id })
+  all['agents.json'] = agentsOf(job, all)
   const found = pathsOf(job).filter(([, path]) => all[path] != null).map(([name, path, round]) => ({ name, path, round, text: all[path] }))
   if (open !== current) return
   if (!found.length) {
@@ -627,7 +636,8 @@ async function loadFiles() {
   if (shown.path === 'steps' && same && id.startsWith(current.text + '\n')) {
     doc.firstElementChild.append(...stepItems(id.slice(current.text.length + 1)))
   } else {
-    doc.replaceChildren(...(shown.path === 'log.jsonl' ? log(shown.text) : shown.path === 'steps' ? [el('ul', { className: 'steps' }, ...stepItems(shown.text))] : markdown(shown.text)))
+    doc.replaceChildren(...(shown.path === 'log.jsonl' ? log(shown.text) : shown.path === 'steps' ? [el('ul', { className: 'steps' }, ...stepItems(shown.text))]
+      : shown.path === 'agents.json' ? agents(shown.text) : markdown(shown.text)))
   }
   current.text = id
   if (shown.path === 'steps' && (!same || atEnd)) doc.scrollTop = doc.scrollHeight
@@ -650,6 +660,30 @@ function stepItems(text) {
     const at = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     return el('li', {}, el('span', { className: 'at', title: date.toLocaleString(), textContent: at }), ' ', ...stepParts(step, 'done'))
   })
+}
+
+/** The steps that have started, as JSON, or null without any. A job of an older version has only the files of its steps. */
+function agentsOf(job, all) {
+  const known = JSON.parse(all['agents.json'] ?? '{}')
+  const steps = agentSteps(job).filter(([, key, , file]) => known[key] || all[file] != null)
+    .map(([name, key, agent, , round]) => ({ name, round, agent: known[key]?.agent ?? agent, model: known[key]?.model }))
+  return steps.length ? JSON.stringify(steps) : null
+}
+
+/** One line for each step, with the reviewers of a round below it. */
+function agents(text) {
+  const list = el('ul')
+  let group = null
+  for (const { name, round, agent, model } of JSON.parse(text)) {
+    const line = el('li', {}, `${name}: `, el('code', { textContent: agent }), ...(model ? [', ', el('code', { textContent: model })] : []))
+    if (!round) { list.append(line); continue }
+    if (group?.round !== round) {
+      group = { round, ul: el('ul') }
+      list.append(el('li', {}, round, group.ul))
+    }
+    group.ul.append(line)
+  }
+  return [list]
 }
 
 /** The job's log, one line for each entry. */
