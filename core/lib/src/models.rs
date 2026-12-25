@@ -80,6 +80,11 @@ pub(crate) fn of_reply(line: &Value) -> Option<&str> {
     line["message"]["model"].as_str().filter(|model| line["type"] == "assistant" && is_model(model))
 }
 
+/// The effort that a line of a transcript names. Models without effort levels have none.
+pub(crate) fn effort_of(line: &Value) -> Option<&str> {
+    line["effort"].as_str().filter(|e| (1..=20).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
 /// Claude Code writes `<synthetic>` for replies that no model gave.
 fn is_model(name: &str) -> bool {
     (1..=200).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:/@[]".contains(&b))
@@ -88,6 +93,12 @@ fn is_model(name: &str) -> bool {
 /// How people say a model's name: `claude-opus-5-6` is "Opus 5.6". Any other kind of id stays as it is.
 pub fn short(id: &str) -> String {
     known(id).unwrap_or_else(|| id.to_string())
+}
+
+/// A model and its effort, if that is known: "Opus 5.6 · high effort".
+pub fn label(id: &str, effort: Option<&str>) -> String {
+    let name = short(id);
+    effort.map_or(name.clone(), |e| format!("{name} · {e} effort"))
 }
 
 fn known(id: &str) -> Option<String> {
@@ -171,6 +182,15 @@ mod tests {
             "",
         ] {
             assert_eq!(short(id), id);
+        }
+    }
+
+    #[test]
+    fn a_label_has_the_effort_only_if_it_is_known() {
+        let of = |effort: Value| label("claude-opus-5-6", effort_of(&json!({ "effort": effort })));
+        assert_eq!(of(json!("high")), "Opus 5.6 · high effort");
+        for odd in [Value::Null, json!(3), json!(""), json!("very high"), json!("<b>"), json!("x".repeat(21))] {
+            assert_eq!(of(odd.clone()), "Opus 5.6", "{odd}");
         }
     }
 

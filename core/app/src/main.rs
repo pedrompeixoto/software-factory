@@ -2,7 +2,7 @@
 //! settings of a listed project, and leave requests for the Claude Code session that runs the factory there. The steps
 //! come from the builder's transcript in Claude Code's own folder. The only command of its own that it runs on a project
 //! lists the open PRs, with the user's `gh`, when the user opens the dialog to choose one.
-//! It also reads the transcripts of the other agents that are at work, only for their model.
+//! It also reads the transcripts of the other agents that are at work, only for their model and effort.
 //! A thread notifies the user when a job of any listed project needs them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -100,7 +100,7 @@ fn builders(p: &Project, all: &Value) -> Value {
     out
 }
 
-/// The short names of the models that work on each job now, each once. A job without a known one is left out.
+/// The short names of the models that work on each job now, with their effort, each once. A job without a known one is left out.
 fn models_at_work(p: &Project, all: &Value) -> Value {
     let mut readers = readers();
     let mut out = json!({});
@@ -108,7 +108,7 @@ fn models_at_work(p: &Project, all: &Value) -> Value {
         let id = text(job, "id");
         let mut names: Vec<String> = Vec::new();
         for agent in activity::all_at_work(p, job) {
-            let Some(name) = readers.read(p, id, &agent).and_then(|r| r.model()).map(models::short) else { continue };
+            let Some(name) = readers.read(p, id, &agent).and_then(|r| Some(models::label(r.model()?, r.effort()))) else { continue };
             if !names.contains(&name) {
                 names.push(name);
             }
@@ -629,6 +629,12 @@ mod tests {
         assert!(!now["jobs"].to_string().contains("onnet"), "the board isn't drawn again for a model");
         std::fs::write(folder.join("agent-r2.jsonl"), reply("claude-sonnet-5") + &reply("claude-opus-5-6")).unwrap();
         assert_eq!(load(name).unwrap()["models"], json!({ "a": ["Sonnet 5", "Opus 5.6"] }));
+        let with = |effort: &str| json!({ "type": "assistant", "message": { "model": "claude-sonnet-5" }, "effort": effort }).to_string() + "\n";
+        std::fs::write(folder.join("agent-r1.jsonl"), with("high").repeat(9)).unwrap();
+        std::fs::write(folder.join("agent-r2.jsonl"), with("high").repeat(9)).unwrap();
+        assert_eq!(load(name).unwrap()["models"], json!({ "a": ["Sonnet 5 · high effort"] }), "the same model and effort");
+        std::fs::write(folder.join("agent-r2.jsonl"), with("high").repeat(9) + &with("low")).unwrap();
+        assert_eq!(load(name).unwrap()["models"], json!({ "a": ["Sonnet 5 · high effort", "Sonnet 5 · low effort"] }));
         p.change("stop", "a", "paused", &[]).unwrap();
         assert_eq!(load(name).unwrap()["models"], json!({}), "nobody works on a paused job");
 

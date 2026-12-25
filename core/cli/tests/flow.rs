@@ -228,6 +228,36 @@ fn a_job_goes_from_description_to_merge_in_new_sessions() {
 }
 
 #[test]
+fn an_agent_starts_with_the_effort_of_the_settings() {
+    let w = World::new(&format!("{CONFIG}\n## Models\n\n- builder: sonnet\n\n## Effort\n\n- builder: xhigh\n- planner: huge\n- cook: low\n"));
+    let id = "change-a";
+    let first = || w.run("next")["actions"].as_array().unwrap().iter().find(|a| !a["step"].is_null()).unwrap().clone();
+    w.add("Change a");
+    let intake = first();
+    assert_eq!(intake["step"], "intake");
+    assert!(intake.get("effort").is_none() && intake.get("model").is_none(), "{intake}");
+    w.intake(id);
+    let plan = first();
+    assert_eq!(plan["step"], "plan");
+    assert!(plan.get("effort").is_none(), "an invalid value counts as default: {plan}");
+    w.plan(id, "src/a.txt");
+    let build = first();
+    assert_eq!((&build["do"], &build["model"], &build["effort"]), (&json!("spawn"), &json!("sonnet"), &json!("xhigh")));
+    // The builder goes on after a review. The effort is for a new one, if the session can't reach it.
+    w.run(&format!("started {id} build b1"));
+    w.build(id, "two");
+    w.review(id, 1, ["PASS", "CHANGES", "PASS"]);
+    let fix = first();
+    assert_eq!((&fix["do"], &fix["model"], &fix["effort"]), (&json!("resume"), &json!("sonnet"), &json!("xhigh")));
+
+    let state = w.try_run("state").unwrap();
+    let part = state.split("\nEffort:\n").nth(1).unwrap().split("\nTickets:\n").next().unwrap();
+    assert!(part.contains("- builder: xhigh\n") && part.contains("- intake: default\n"), "{part}");
+    assert!(part.contains("- Ignored, not a valid value: `planner: huge`\n") && part.contains("- Ignored, not an agent: `cook: low`."), "{part}");
+    assert_eq!(state.matches("cook: low").count(), 1, "only under its own section");
+}
+
+#[test]
 fn a_job_keeps_the_agent_and_model_of_each_step() {
     let w = World::new(CONFIG);
     let id = "change-a";
