@@ -1,12 +1,6 @@
 # Changelog
 
-What changed for users in each version. The release workflow copies a version's section into its GitHub release.
-
-## Unreleased
-
-### New
-
-- **The model on the card:** in the app, a job's card shows which Claude model works on it now, such as "Opus 5.6".
+What changed for users in each version. The release workflow copies a version's section into its GitHub release. Changes that aren't released yet are in [`changelog/`](changelog/).
 
 ### Fixed
 
