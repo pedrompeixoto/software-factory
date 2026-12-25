@@ -1,17 +1,10 @@
 # Changelog
 
-What changed for users in each version. The release workflow copies a version's section into its GitHub release.
-
-## Unreleased
-
-### New
-
-- **The model on the card:** in the app, a job's card shows which Claude model works on it now, such as "Opus 5.6".
-- **Start ready tickets automatically:** with the new setting `next: auto`, the factory starts the next ready ticket by itself whenever a slot is free. It is `ask` by default, so nothing changes until you turn it on.
+What changed for users in each version. The release workflow copies a version's section into its GitHub release. Changes that aren't released yet are in [`changelog/`](changelog/).
 
 ### Fixed
 
-- **A ticket's title can no longer hide that its author is an outsider.** With `merge: auto`, a title that copied the factory's own words could get around the rule that such a ticket waits for you.
+- **A connected session stays connected after a click:** the app no longer says that no session is connected while the session picks up your request. (#60)
 
 ## 0.7.0: Pause, resume and stop jobs (2026-12-25)
 

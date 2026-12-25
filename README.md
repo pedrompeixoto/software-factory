@@ -69,7 +69,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 - **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next, Get tickets and Outside PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
 - **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
-- **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it.
+- **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it. A busy session takes a request after its current step. If it hasn't come back after 10 minutes, the app says that no session is connected.
 - **What a builder is doing:** while it works, the job's card shows its current step, such as "Running `npm test` · 4 min", and says when nothing has happened for 5 minutes. Steps, in the job's details, lists what it did. The app reads this from Claude Code's own transcript on this computer. It can show private values, such as the arguments of a command, but it is never published. The list is gone once Claude Code deletes the transcript, if you stop the job, or if you pause it during a build.
 - **Which model works on a job:** the job's card shows the Claude model of the agent that works on it now, such as "Opus 5.6". A review can show more than one. Nothing shows until the model is known, which is after the agent's first reply.
 - **Settings** changes `.claude/factory.md` in your main checkout. Commit the file afterwards.
@@ -257,7 +257,7 @@ A checkout with a build uses that one, and downloads nothing.
 
 The plugin and the program share one version number. To release:
 
-1. On a branch, raise `version` in `.claude-plugin/plugin.json`, and turn "Unreleased" in [CHANGELOG.md](CHANGELOG.md) into the new version, such as `## 0.7.0: <title> (<date>)`.
+1. On a branch, raise `version` in `.claude-plugin/plugin.json`, and add a section for it at the top of [CHANGELOG.md](CHANGELOG.md), such as `## 0.7.0: <title> (<date>)`. Move the entries of all files in [`changelog/`](changelog/) into it, with one heading for each group, in the order New, Changed, Fixed, Removed. Then delete those files, except `changelog/README.md`.
 2. If `core/` changed, raise `version` in `core/Cargo.toml` too, and push a tag such as `v0.7.0` on the branch. CI builds the programs and publishes the release. Replace `scripts/core.lock` with the lines at the end of its notes.
 3. Merge to `main`. Without a new version, installed copies don't update.
 4. If `core/` didn't change, push the tag on `main` now. CI publishes only the notes, and the plugin keeps using the programs of the last release that has them.
