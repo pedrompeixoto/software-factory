@@ -71,14 +71,39 @@ fn read(path: &Path) -> Option<String> {
 fn last_model(transcript: &[u8]) -> Option<String> {
     transcript.rsplit(|b| *b == b'\n').find_map(|line| {
         let line: Value = serde_json::from_slice(line).ok()?;
-        let model = line["message"]["model"].as_str().filter(|_| line["type"] == "assistant")?;
-        is_model(model).then(|| model.to_string())
+        of_reply(&line).map(str::to_string)
     })
+}
+
+/// The model that a line of a transcript names, if the line is a reply.
+pub(crate) fn of_reply(line: &Value) -> Option<&str> {
+    line["message"]["model"].as_str().filter(|model| line["type"] == "assistant" && is_model(model))
 }
 
 /// Claude Code writes `<synthetic>` for replies that no model gave.
 fn is_model(name: &str) -> bool {
     (1..=200).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:/@[]".contains(&b))
+}
+
+/// How people say a model's name: `claude-opus-5-6` is "Opus 5.6". Any other kind of id stays as it is.
+pub fn short(id: &str) -> String {
+    known(id).unwrap_or_else(|| id.to_string())
+}
+
+fn known(id: &str) -> Option<String> {
+    let digits = |part: &str, sizes: std::ops::RangeInclusive<usize>| sizes.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+    let mut parts: Vec<&str> = id.strip_suffix("[1m]").unwrap_or(id).strip_prefix("claude-")?.split('-').collect();
+    if parts.last().is_some_and(|date| digits(date, 8..=8)) {
+        parts.pop();
+    }
+    let (family, version) = parts.split_first()?;
+    if family.is_empty() || !family.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    if !(1..=2).contains(&version.len()) || !version.iter().all(|n| digits(n, 1..=2)) {
+        return None;
+    }
+    Some(format!("{}{} {}", family[..1].to_uppercase(), &family[1..], version.join(".")))
 }
 
 #[cfg(test)]
@@ -115,6 +140,38 @@ mod tests {
         let home = home("last", &lines.join("\n"));
         assert_eq!(find(&home, "s1", "a1").as_deref(), Some("claude-new-2[1m]"));
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn short_names_are_as_people_say_them() {
+        for (id, name) in [
+            ("claude-opus-5-6", "Opus 5.6"),
+            ("claude-sonnet-5", "Sonnet 5"),
+            ("claude-sonnet-5-20260101", "Sonnet 5"),
+            ("claude-opus-4-1-20250805", "Opus 4.1"),
+            ("claude-opus-5-6[1m]", "Opus 5.6"),
+            ("claude-sonnet-4-5-20250929[1m]", "Sonnet 4.5"),
+            ("claude-fable-10-12", "Fable 10.12"),
+        ] {
+            assert_eq!(short(id), name, "{id}");
+        }
+        for id in [
+            "claude-3-5-sonnet-20241022",
+            "other/model",
+            "claude-opus",
+            "claude-opus-20260101",
+            "claude-opus-5-6-7",
+            "claude-opus-5-6-preview",
+            "claude-opus-5-202601",
+            "claude-opus-5-",
+            "claude--5",
+            "claude-",
+            "us.anthropic.claude-opus-5-6",
+            "opus[1m]",
+            "",
+        ] {
+            assert_eq!(short(id), id);
+        }
     }
 
     #[test]
