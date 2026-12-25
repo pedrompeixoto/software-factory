@@ -1,7 +1,7 @@
 {
   "name": "factory",
   "displayName": "Software Factory",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Runs coding jobs through an intake check, a planner, a builder, three reviewers and an approver, each job in its own git worktree, with a desktop app.",
   "author": { "name": "Pedro Peixoto", "url": "https://github.com/pedrompeixoto" },
   "homepage": "https://github.com/pedrompeixoto/software-factory",

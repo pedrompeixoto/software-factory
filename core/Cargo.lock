@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "factory-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "block2",
  "factory-core",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "factory-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "factory-core",
  "serde_json",
@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "factory-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "globset",
  "serde_json",
