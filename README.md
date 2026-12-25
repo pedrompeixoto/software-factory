@@ -67,7 +67,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 `/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
 
-- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next and Outside PR do the same as `/factory:run`, `/factory:next`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
+- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next, Get tickets and Outside PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. A click counts as your approval, as typing the command does.
 - **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it.
 - **What a builder is doing:** while it works, the job's card shows its current step, such as "Running `npm test` · 4 min", and says when nothing has happened for 5 minutes. Steps, in the job's details, lists what it did. The app reads this from Claude Code's own transcript on this computer. It can show private values, such as the arguments of a command, but it is never published. The list is gone once Claude Code deletes the transcript, if you stop the job, or if you pause it during a build.

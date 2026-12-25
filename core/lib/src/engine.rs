@@ -1303,6 +1303,7 @@ impl Engine {
                 "start" => self.need(target, "start").and_then(|_| self.start_auto(target)),
                 "run" => self.add(target, words, None).map(drop),
                 "next" => tickets::take(self, 1),
+                "intake" => tickets::intake(self),
                 "watch" => watch::start(self, target),
                 "stop-watch" => watch::stop(self, target),
                 "review" => review::add(self, target),
