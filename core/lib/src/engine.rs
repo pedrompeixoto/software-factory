@@ -255,6 +255,9 @@ impl Engine {
         if let Some(model) = self.config.model(agent) {
             action["model"] = json!(model);
         }
+        if let Some(effort) = self.config.effort(agent) {
+            action["effort"] = json!(effort);
+        }
         let builder = &run["agents"]["builder"];
         if agent == "builder" && builder["session"] == self.session.as_str() && builder["agent"].is_string() {
             action["do"] = json!("resume");

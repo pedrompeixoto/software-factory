@@ -81,7 +81,7 @@ fn list(lines: &[String]) -> String {
 
 fn settings(config: &Config) -> String {
     let mut out = String::new();
-    for section in ["Settings", "Models", "Tickets"] {
+    for section in ["Settings", "Models", "Effort", "Tickets"] {
         if section != "Settings" {
             out += &format!("\n{section}:\n");
         }
@@ -93,10 +93,8 @@ fn settings(config: &Config) -> String {
                 out += &format!("- Ignored, not a valid value: `{}: {ignored}`\n", s.key);
             }
         }
-        if section == "Models" {
-            for (key, value) in &config.no_agents {
-                out += &format!("- Ignored, not an agent: `{key}: {value}`. The agents are {}.\n", AGENTS.join(", "));
-            }
+        for (_, key, value) in config.no_agents.iter().filter(|(s, _, _)| *s == section) {
+            out += &format!("- Ignored, not an agent: `{key}: {value}`. The agents are {}.\n", AGENTS.join(", "));
         }
     }
     out

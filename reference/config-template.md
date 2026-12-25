@@ -28,6 +28,19 @@ watch: fixes CI, conflicts and clear review comments on a waiting PR, and replie
 <!-- The Claude model of each factory agent: `default`, `opus`, `sonnet`, `haiku` or `fable`. Full model ids don't work here.
 default: the model that the plugin sets for that agent. -->
 
+## Effort
+
+- intake: default
+- planner: default
+- builder: default
+- review-ui-ux: default
+- review-security: default
+- review-code: default
+- approver: default
+
+<!-- How much each factory agent thinks: `default`, `low`, `medium`, `high`, `xhigh` or `max`. More effort costs more. Needs Claude Code 2.1.292 or later.
+default: the effort that the plugin sets for that agent, if any. -->
+
 ## Tickets
 
 - source: none

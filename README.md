@@ -231,13 +231,32 @@ Each agent has a default model. To save cost or get a stronger review, choose ot
 - **A change applies from the next factory command.** `/tasks` shows the model that a running agent uses. The app shows it too: on the job's card while the agent works, and in the job's details also after the job is done.
 - **A weaker model for `approver` or `review-security` weakens a safety check**, above all with `merge: auto`.
 
+## Effort
+
+Effort is how much an agent thinks. To save cost on easy work or get more thinking on hard work, set it for each agent under `## Effort` in `.claude/factory.md`, or in the app's settings:
+
+```md
+## Effort
+
+- planner: high
+- review-ui-ux: low
+```
+
+- **Values** are `default`, `low`, `medium`, `high`, `xhigh` and `max`. An agent that you leave out, or set to `default`, uses what the plugin sets: `high` for `intake`, and no effort of its own for the others.
+- **It needs Claude Code 2.1.292 or later.** With an older version, agents start without it.
+- **The environment variable `CLAUDE_CODE_EFFORT_LEVEL` wins over it.**
+- **A model without the level that you chose** uses the highest one it has below it.
+- **A change applies to agents that start after it.** A builder that goes on after a review keeps its effort.
+- **Higher effort costs more.**
+- **Lower effort for `approver` or `review-security` weakens a safety check**, above all with `merge: auto`.
+
 ## Files
 
 In your project:
 
 | Path | What | In git? |
 |---|---|---|
-| `.claude/factory.md` | Settings, models, checks and rules | Yes, commit it |
+| `.claude/factory.md` | Settings, models, effort, checks and rules | Yes, commit it |
 | `.factory/` | Board, backlog, specs, reviews, and for each job a log and the agents and models that ran | No, excluded locally |
 | `.claude/worktrees/` | A working copy for each job | No, excluded locally |
 

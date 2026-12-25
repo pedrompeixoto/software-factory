@@ -4,6 +4,8 @@ use crate::text::{clean, section, without_comments};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 pub const AGENTS: [&str; 7] = ["intake", "planner", "builder", "review-ui-ux", "review-security", "review-code", "approver"];
+/// The sections with one line for each agent.
+pub const PER_AGENT: [&str; 2] = ["Models", "Effort"];
 const ALWAYS_PROTECTED: [&str; 2] = [".claude/**", ".github/**"];
 
 pub struct Setting {
@@ -16,8 +18,8 @@ pub struct Setting {
 
 pub struct Config {
     pub settings: Vec<Setting>,
-    /// Entries under `## Models` that are no agent.
-    pub no_agents: Vec<(String, String)>,
+    /// Entries under `## Models` and `## Effort` that are no agent: the section, the key and the value.
+    pub no_agents: Vec<(&'static str, String, String)>,
     pub protected: Vec<String>,
     /// If the user listed protected paths. Without the section, only the built-in ones count.
     pub text: String,
@@ -26,6 +28,9 @@ pub struct Config {
 fn valid(section: &str, key: &str, value: &str) -> bool {
     if section == "Models" {
         return ["default", "opus", "sonnet", "haiku", "fable"].contains(&value);
+    }
+    if section == "Effort" {
+        return ["default", "low", "medium", "high", "xhigh", "max"].contains(&value);
     }
     match key {
         "merge" | "next" | "watch" => ["ask", "auto"].contains(&value),
@@ -72,7 +77,7 @@ impl Config {
         }
         let mut keys =
             vec![("Settings", "merge", "ask"), ("Settings", "base", "main"), ("Settings", "parallel", "3"), ("Settings", "next", "ask"), ("Settings", "watch", "ask")];
-        keys.extend(AGENTS.map(|a| ("Models", a, "default")));
+        keys.extend(PER_AGENT.iter().flat_map(|s| AGENTS.map(|a| (*s, a, "default"))));
         keys.extend([
             ("Tickets", "source", "none"),
             ("Tickets", "project", ""),
@@ -92,7 +97,11 @@ impl Config {
                 Setting { section, key, value, ignored: (!ok && !given.is_empty()).then(|| given.to_string()) }
             })
             .collect();
-        let no_agents = got.iter().filter(|(s, k, _)| *s == "Models" && !AGENTS.contains(&k.as_str())).map(|(_, k, v)| (k.clone(), v.clone())).collect();
+        let no_agents = got
+            .iter()
+            .filter(|(_, k, _)| !AGENTS.contains(&k.as_str()))
+            .filter_map(|(s, k, v)| Some((*PER_AGENT.iter().find(|p| *p == s)?, k.clone(), v.clone())))
+            .collect();
         let protected = section(&plain, "## Protected paths")
             .unwrap_or_default()
             .lines()
@@ -103,9 +112,9 @@ impl Config {
         Config { settings, no_agents, protected, text: plain }
     }
 
-    /// A setting or a ticket setting. Models have `model`, since `intake` is a key in both.
+    /// A setting or a ticket setting. Models and efforts have `model` and `effort`, since `intake` is a key there too.
     pub fn get(&self, key: &str) -> &str {
-        self.settings.iter().find(|s| s.section != "Models" && s.key == key).map_or("", |s| &s.value)
+        self.settings.iter().find(|s| !PER_AGENT.contains(&s.section) && s.key == key).map_or("", |s| &s.value)
     }
 
     pub fn find(&self, section: &str, key: &str) -> Option<&Setting> {
@@ -128,6 +137,11 @@ impl Config {
     /// The model for an agent, or nothing if its own file decides.
     pub fn model(&self, agent: &str) -> Option<&str> {
         self.find("Models", agent).map(|s| s.value.as_str()).filter(|m| *m != "default")
+    }
+
+    /// The effort for an agent, or nothing if its own file decides.
+    pub fn effort(&self, agent: &str) -> Option<&str> {
+        self.find("Effort", agent).map(|s| s.value.as_str()).filter(|e| *e != "default")
     }
 
     /// If a section only says that there is nothing to do.
@@ -229,12 +243,49 @@ mod tests {
         assert_eq!((c.get("merge"), c.get("base"), c.get("parallel"), c.get("watch")), ("auto", "main", "3", "ask"));
         assert_eq!((c.model("builder"), c.model("planner")), (Some("sonnet"), None));
         assert_eq!(c.settings.iter().filter(|s| s.ignored.is_some()).count(), 2);
-        assert_eq!(c.no_agents, [("cook".to_string(), "opus".to_string())]);
+        assert_eq!(c.no_agents, [("Models", "cook".to_string(), "opus".to_string())]);
         assert!(c.is_empty("## Setup"));
         let both = Config::parse("## Models\n- intake: opus\n## Tickets\n- intake: 15m\n");
         assert_eq!((both.model("intake"), both.get("intake")), (Some("opus"), "15m"));
         let empty = Config::parse("");
         assert_eq!((empty.get("merge"), empty.get("source"), empty.get("intake")), ("ask", "none", "1h"));
+    }
+
+    #[test]
+    fn reads_the_effort_of_each_agent() {
+        for level in ["low", "medium", "high", "xhigh", "max"] {
+            assert_eq!(Config::parse(&format!("## Effort\n- builder: {level}\n")).effort("builder"), Some(level));
+        }
+        for text in ["", "## Models\n- builder: opus\n", "## Effort\n- planner: low\n", "## Effort\n- builder: default\n"] {
+            let c = Config::parse(text);
+            assert_eq!(c.effort("builder"), None, "{text}");
+            assert!(c.settings.iter().all(|s| s.ignored.is_none()), "{text}");
+        }
+        let c = Config::parse("## Models\n- cook: opus\n## Effort\n- builder: huge\n- waiter: low\n");
+        let builder = c.find("Effort", "builder").unwrap();
+        assert_eq!((c.effort("builder"), builder.value.as_str(), builder.ignored.as_deref()), (None, "default", Some("huge")));
+        assert_eq!(c.no_agents, [("Models", "cook".to_string(), "opus".to_string()), ("Effort", "waiter".to_string(), "low".to_string())]);
+    }
+
+    #[test]
+    fn intake_is_a_key_in_three_sections() {
+        let all = Config::parse("## Models\n- intake: opus\n## Effort\n- intake: low\n## Tickets\n- intake: 15m\n");
+        assert_eq!((all.model("intake"), all.effort("intake"), all.get("intake")), (Some("opus"), Some("low"), "15m"));
+        let one = Config::parse("## Effort\n- intake: low\n");
+        assert_eq!((one.model("intake"), one.effort("intake"), one.get("intake")), (None, Some("low"), "1h"));
+    }
+
+    #[test]
+    fn changes_an_effort() {
+        let text = "## Models\n- builder: opus\n\n## Effort\n\n- builder: low\n- intake: max\n";
+        assert_eq!(set(text, "Effort", "builder", "xhigh").unwrap(), text.replace("low", "xhigh"));
+        let new = set(TEXT, "Effort", "builder", "high").unwrap();
+        assert_eq!(new, format!("{TEXT}\n## Effort\n\n- builder: high\n"));
+        let c = Config::parse(&new);
+        assert_eq!((c.effort("builder"), c.model("builder")), (Some("high"), Some("sonnet")));
+        for (section, key, value) in [("Effort", "builder", "opus"), ("Effort", "builder", "huge"), ("Effort", "cook", "low"), ("Models", "builder", "high")] {
+            assert!(set(text, section, key, value).is_err(), "{section} {key} {value}");
+        }
     }
 
     #[test]
