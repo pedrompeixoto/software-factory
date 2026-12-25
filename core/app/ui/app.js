@@ -1,18 +1,21 @@
 const STAGES = [
   ['queued', 'Queued'], ['intake', 'Intake'], ['ready', 'Ready'], ['planning', 'Planning'], ['building', 'Building'], ['reviewing', 'Reviewing'],
   ['approving', 'Approving'], ['needs-human', 'Needs human'], ['merged', 'Merged'], ['reviewed', 'Reviewed'],
-  ['watching', 'Watching'], ['watched', 'Watched'],
+  ['watching', 'Watching'], ['watched', 'Watched'], ['paused', 'Paused'], ['stopped', 'Stopped'],
 ]
 const ACTIVE = ['intake', 'planning', 'building', 'reviewing', 'approving'] // one for each of STEPS
 const GROUPS = [
-  ['Needs you', ['needs-human']], ['Intake', ['intake']], ['Up next', ['queued', 'ready']],
+  ['Needs you', ['needs-human']], ['Intake', ['intake']], ['Up next', ['queued', 'ready', 'paused']],
   ['In progress', ['planning', 'building']], ['In review', ['reviewing', 'approving', 'watching']],
-  ['Done', ['merged', 'reviewed', 'watched']],
+  ['Done', ['merged', 'reviewed', 'watched', 'stopped']],
 ]
 const REVIEW_OVER = ['reviewed', 'watching', 'watched'] // only for PRs that the factory didn't open
+const HALTED = ['paused', 'stopped'] // nothing runs, and the board doesn't say how far they were
 const STEPS = ['Intake', 'Plan', 'Build', 'Review', 'Approve']
 const RECENT = 5 // done jobs to show before "older"
+const QUIET = 5 // minutes without a step until a builder's card says so
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
+// reason_words in src/main.rs says the same in notifications, and must match
 const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
 const MARKS = { pass: '✓', changes: '✕', running: '●', waiting: '–' }
 // 24 x 24 paths. The marks are from Simple Icons (CC0).
@@ -77,6 +80,7 @@ let picked = 0 // when `factory app` last chose a project
 let connected = false
 let requests = [] // sent, and not yet taken by the session
 let waiting = 0
+let builders = {} // what the builders that are at work do now, by job
 
 function renderTitle() {
   document.title = `${waiting ? `(${waiting}) ` : ''}${project ? `${project} · ` : ''}Software Factory`
@@ -188,6 +192,35 @@ function updateAges() {
   }
 }
 
+/** A step of a builder in one of its two forms, `doing` or `done`. The builder's own text has no verb. */
+function stepParts(step, form) {
+  if (step.text) return [`“${step.text}”`]
+  return step.code ? [`${step[form]} `, el('code', { textContent: step.code })] : [step[form]]
+}
+
+function duration(minutes) {
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+/** Fills the line about the builder on each card in place, so that focus and tooltips stay. */
+function updateActivity() {
+  const since = (date) => Math.max(0, Math.floor((Date.now() - new Date(date)) / 60000))
+  for (const node of $('board').querySelectorAll('[data-builder]')) {
+    const now = builders[node.dataset.builder]
+    node.hidden = !now
+    if (!now) continue
+    const quiet = Math.min(since(now.start), now.last ? since(now.last) : Infinity)
+    const time = duration(since(now.start))
+    const hint = quiet >= QUIET ? `No activity for ${duration(quiet)}` : ''
+    const shown = JSON.stringify([now.step, time, hint])
+    if (node.dataset.shown === shown) continue
+    node.dataset.shown = shown
+    const part = (text) => el('span', { className: 'part' }, el('span', { className: 'dot', textContent: ' · ' }), text)
+    const what = el('span', { className: 'what' }, ...(now.step ? stepParts(now.step, 'doing') : ['Starting']))
+    node.replaceChildren(el('div', {}, el('span', { className: `now${hint ? ' quiet' : ''}` }, what, part(time)), hint ? part(hint) : null))
+  }
+}
+
 /** The ticket and the PR, or null without either. Only https:// addresses become links. The ticket's icon is optional. */
 function links(job, withIcon = false) {
   const link = (key, href, textContent) => {
@@ -210,8 +243,9 @@ function latestRound(job) {
   const round = job.rounds?.at(-1)
   if (!round) return null
   return el('div', { className: 'round' }, el('span', { textContent: `Round ${job.rounds.length}` }), ...REVIEWERS.map(([key, name]) => {
-    const state = ['pass', 'changes', 'running'].includes(round[key]) ? round[key] : 'waiting'
-    const text = `${name}: ${state === 'waiting' && REVIEW_OVER.includes(job.stage) ? 'no verdict' : state}`
+    const known = HALTED.includes(job.stage) ? ['pass', 'changes'] : ['pass', 'changes', 'running']
+    const state = known.includes(round[key]) ? round[key] : 'waiting'
+    const text = `${name}: ${state === 'waiting' && [...REVIEW_OVER, ...HALTED].includes(job.stage) ? 'no verdict' : state}`
     const mark = el('span', { className: `icon ${state}`, textContent: MARKS[state] })
     return image(el('span', { className: 'review', title: text }, mark, name), text)
   }))
@@ -230,15 +264,19 @@ function card(job) {
     return node
   }
   node.append(el('div', { className: 'meta' }, tags(job), age(job)))
-  if (!job.external) node.append(progressBar(job)) // the steps don't apply to a PR that is only reviewed or watched
-  node.append(latestRound(job) ?? '')
+  // The steps don't apply to a PR that is only reviewed or watched
+  if (!job.external && !HALTED.includes(job.stage)) node.append(progressBar(job))
+  const activity = el('div', { className: 'activity', hidden: true })
+  activity.dataset.builder = job.id
+  node.append(activity, latestRound(job) ?? '')
   if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'sub', textContent: `Waits for ${job.waitsFor}` }))
   if (job.stage === 'needs-human') {
     node.append(el('div', { className: 'why' }, el('b', { textContent: REASONS[job.reason] ?? 'Needs you' }), job.note))
   }
-  if (REVIEW_OVER.includes(job.stage) && job.note) node.append(el('div', { className: 'sub', textContent: job.note }))
+  if ([...REVIEW_OVER, ...HALTED].includes(job.stage) && job.note) node.append(el('div', { className: 'sub', textContent: job.note }))
   node.append(links(job, true) ?? '')
-  if (ON_CARD.includes(job.stage)) node.append(el('div', { className: 'actions' }, ...buttons(job)))
+  const actions = ON_CARD.includes(job.stage) ? buttons(job, IN_PANEL) : []
+  if (actions.length) node.append(el('div', { className: 'actions' }, ...actions))
   return node
 }
 
@@ -270,6 +308,7 @@ function renderBoard() {
     return el('section', { className: cls }, el('h2', {}, name, el('span', { textContent: list.length || '' })),
       ...(done ? doneRows(list, olderOpen) : list.map(card)))
   }))
+  updateActivity()
   $('empty').hidden = jobs.length > 0
   if (job) focusJob(job, key)
   else if (key === 'older') $('older')?.querySelector('summary').focus()
@@ -281,7 +320,7 @@ async function poll() {
     await loadProjects()
     const from = root
     $('empty').textContent = root ? 'No jobs yet. Start one with New job.' : 'No projects yet. Type /factory:init in Claude Code to add one.'
-    for (const id of ['new', 'next', 'pr', 'settings']) $(id).disabled = !root
+    for (const id of ['new', 'next', 'intake', 'pr', 'settings']) $(id).disabled = !root
     if (!root) {
       $('board').replaceChildren()
       $('empty').hidden = false
@@ -290,7 +329,7 @@ async function poll() {
     }
     const data = await inProject('load')
     if (from !== root) return // the user chose another project meanwhile
-    ;({ connected, requests } = data)
+    ;({ connected, requests, builders } = data)
     showNotice(data)
     const text = JSON.stringify([data.jobs, requests])
     if (text !== lastBoard) {
@@ -300,6 +339,7 @@ async function poll() {
       if (first || !document.startViewTransition || $('dialog').open) renderBoard()
       else document.startViewTransition(renderBoard)
     }
+    updateActivity()
     waiting = jobs.filter((j) => j.stage === 'needs-human').length
     const active = jobs.filter((j) => ACTIVE.includes(j.stage)).length
     $('status').className = ''
@@ -318,7 +358,8 @@ async function poll() {
 
 // ---- What the user can do --------------------------------------------------
 
-const ON_CARD = ['needs-human', 'ready', 'queued', 'watching']
+const ON_CARD = ['needs-human', 'ready', 'queued', 'watching', 'paused']
+const IN_PANEL = ['pause', 'stop'] // only there, to keep the cards calm
 const DO = {
   approve: { name: 'Approve', main: true, title: 'Merge this job?', ok: 'Approve and merge', text: 'The factory merges the base branch in, runs the checks again, and then merges the PR.' },
   answer: { name: 'Answer', main: true, title: 'Answer the questions', ok: 'Send', words: 'Your answer', questions: true },
@@ -326,15 +367,18 @@ const DO = {
   start: { name: 'Start', main: true, title: 'Start this job?', ok: 'Start', text: 'It is planned, built and reviewed.' },
   watch: { name: 'Watch', title: 'Watch this PR?', ok: 'Watch', text: 'For 2 hours, the factory fixes failed checks, conflicts and clear comments, pushes the fixes, and replies from your account.' },
   'stop-watch': { name: 'Stop watching', title: 'Stop watching this PR?', ok: 'Stop watching', text: 'A fix that isn’t pushed yet is kept in a branch.' },
+  pause: { name: 'Pause', title: 'Pause this job?', ok: 'Pause', text: 'Its agents are stopped now. Its work so far stays, and you can resume it later.' },
+  resume: { name: 'Resume', main: true, title: 'Resume this job?', ok: 'Resume', text: 'It goes back to where it was. Work that was cut off runs again when a slot is free.' },
+  stop: { name: 'Stop', title: 'Stop this job for good?', ok: 'Stop for good', careful: true, text: 'This is final: the job can’t be resumed. Its worktree, branch, PR and ticket stay as they are.' },
   review: { name: 'Review again', title: 'Review this PR?', ok: 'Review', text: 'This may run its code on this computer. The result is posted on the PR from your account.' },
 }
 
-/** The buttons for a job, or that something was sent already. */
-function buttons(job) {
+/** The buttons for a job, without those in `skip`, or that something was sent already. */
+function buttons(job, skip = []) {
   const number = job.pr?.split('/').at(-1)
   const sent = requests.find((r) => r.target === job.id || job.external && r.target === number)
   if (sent) return [el('span', { className: 'sent', textContent: `${DO[sent.command]?.name ?? 'Request'} sent` })]
-  return (job.commands ?? []).filter((c) => DO[c]).map((command) => {
+  return (job.commands ?? []).filter((c) => DO[c] && !skip.includes(c)).map((command) => {
     const b = el('button', { type: 'button', className: `btn${DO[command].main ? ' main' : ''}`, textContent: DO[command].name, onclick: () => askFor(job, command) })
     b.dataset.key = `do-${command}`
     b.dataset.job = job.id
@@ -344,8 +388,8 @@ function buttons(job) {
 
 let submit = null
 
-/** Opens the small dialog. `send` gets the fields by name, and what it throws is shown. */
-function ask({ title, ok, body, send }) {
+/** Opens the small dialog. `send` gets the fields by name, and what it throws is shown. With `careful`, Enter alone cancels. */
+function ask({ title, ok, body, send, careful }) {
   $('ask-title').textContent = title
   $('ask-ok').textContent = ok
   $('ask-ok').disabled = false
@@ -353,13 +397,13 @@ function ask({ title, ok, body, send }) {
   $('ask-body').replaceChildren(...body)
   submit = send
   $('ask').showModal()
-  ;($('ask-body').querySelector('input, textarea') ?? $('ask-ok')).focus()
+  ;($('ask-body').querySelector('input, textarea') ?? $(careful ? 'ask-cancel' : 'ask-ok')).focus()
 }
 
 const field = (name, label, node, hint) => el('label', { className: 'wide' }, el('span', { textContent: label }), Object.assign(node, { name }), hint ? el('small', { textContent: hint }) : null)
 
 async function askFor(job, command) {
-  const { title, ok, text, words, questions } = DO[command]
+  const { title, ok, text, words, questions, careful } = DO[command]
   const body = [el('div', { className: 'sub', textContent: job.title || job.id })]
   if (questions) {
     const intake = (await inProject('files', { id: job.id }).catch(() => ({})))['intake.md'] ?? ''
@@ -367,9 +411,10 @@ async function askFor(job, command) {
     if (part) body.push(el('div', {}, ...markdown(part)))
   }
   if (text) body.push(el('div', { textContent: job.external && command === 'watch' ? `${text} This may run its code on this computer. The factory never merges it.` : text }))
+  if (job.watch && IN_PANEL.includes(command)) body.push(el('div', { textContent: 'The watch ends. A fix that isn’t pushed yet is kept in a branch.' }))
   if (job.reason === 'review' && command === 'approve') body.push(el('div', { className: 'error', textContent: 'A reviewer still asks for changes. This merges it anyway.' }))
   if (words) body.push(field('words', words, el('textarea')))
-  ask({ title, ok, body, send: (f) => inProject('act', { command, target: job.id, words: f.words ?? '' }) })
+  ask({ title, ok, body, careful, send: (f) => inProject('act', { command, target: job.id, words: f.words ?? '' }) })
 }
 
 $('ask').querySelector('form').onsubmit = async (e) => {
@@ -395,6 +440,11 @@ $('new').onclick = () => ask({
 $('next').onclick = () => ask({
   title: 'Start the next job?', ok: 'Start', body: [el('div', { textContent: 'It takes the first open line of .factory/backlog.md, after it looked for new tickets.' })],
   send: () => inProject('act', { command: 'next', target: '', words: '' }),
+})
+
+$('intake').onclick = () => ask({
+  title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it.' })],
+  send: () => inProject('act', { command: 'intake', target: '', words: '' }),
 })
 
 $('pr').onclick = () => ask({
@@ -498,11 +548,19 @@ document.addEventListener('click', (e) => {
 
 let open = null // { id, file, text, files, facts }
 
+/** The steps that an agent does: name, key in agents.json, agent, the file that it writes, and the round. */
+const agentSteps = (job) => [
+  ['Intake', 'intake', 'intake', 'intake.md'], ['Plan', 'plan', 'planner', 'spec.md'], ['Build', 'build', 'builder', 'build.md'],
+  ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) =>
+    [name, `round-${i + 1}/review-${key}`, `review-${key}`, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
+  ['Approve', 'approve', 'approver', 'decision.md'],
+]
+
 const pathsOf = (job) => [
   ['Comment', 'comment.md'], ['Pull request', 'pr.md'],
-  ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Build', 'build.md'],
+  ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Steps', 'steps'], ['Build', 'build.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
-  ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Log', 'log.jsonl'],
+  ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Agents', 'agents.json'], ['Log', 'log.jsonl'],
 ]
 
 /** Replaces the content of a part of the panel. Focus stays on the same item, or goes to Close if that is gone. */
@@ -561,6 +619,7 @@ async function loadFiles() {
   if (!job) return
   showFacts(job)
   const all = await inProject('files', { id: job.id })
+  all['agents.json'] = agentsOf(job, all)
   const found = pathsOf(job).filter(([, path]) => all[path] != null).map(([name, path, round]) => ({ name, path, round, text: all[path] }))
   if (open !== current) return
   if (!found.length) {
@@ -575,10 +634,19 @@ async function loadFiles() {
     replaceInPanel($('files'), ...fileList(found, shown, (path) => { current.file = path; loadFiles() }))
   }
   const id = shown.path + '\n' + shown.text
-  if (id !== current.text) {
-    current.text = id
-    $('doc').replaceChildren(...(shown.path === 'log.jsonl' ? log(shown.text) : markdown(shown.text)))
+  if (id === current.text) return
+  const doc = $('doc')
+  const same = current.text?.startsWith(shown.path + '\n')
+  const atEnd = doc.scrollHeight - doc.scrollTop - doc.clientHeight < 8
+  if (shown.path === 'steps' && same && id.startsWith(current.text + '\n')) {
+    doc.firstElementChild.append(...stepItems(id.slice(current.text.length + 1)))
+  } else {
+    doc.replaceChildren(...(shown.path === 'log.jsonl' ? log(shown.text) : shown.path === 'steps' ? [el('ul', { className: 'steps' }, ...stepItems(shown.text))]
+      : shown.path === 'agents.json' ? agents(shown.text) : markdown(shown.text)))
   }
+  current.text = id
+  if (shown.path === 'steps' && (!same || atEnd)) doc.scrollTop = doc.scrollHeight
+  else if (!same) doc.scrollTop = 0
 }
 
 $('close').onclick = () => $('dialog').close()
@@ -587,6 +655,40 @@ $('dialog').onclose = () => {
   const id = open?.id
   open = null
   focusJob(id) // the browser can't, if the board was rendered again meanwhile
+}
+
+/** The builder's steps, the newest last. They aren't `time` elements, since those turn into "4 min ago". */
+function stepItems(text) {
+  return text.split('\n').map((line) => {
+    const step = JSON.parse(line)
+    const date = new Date(step.time)
+    const at = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    return el('li', {}, el('span', { className: 'at', title: date.toLocaleString(), textContent: at }), ' ', ...stepParts(step, 'done'))
+  })
+}
+
+/** The steps that have started, as JSON, or null without any. A job of an older version has only the files of its steps. */
+function agentsOf(job, all) {
+  const known = JSON.parse(all['agents.json'] ?? '{}')
+  const steps = agentSteps(job).filter(([, key, , file]) => known[key] || all[file] != null)
+    .map(([name, key, agent, , round]) => ({ name, round, agent: known[key]?.agent ?? agent, model: known[key]?.model }))
+  return steps.length ? JSON.stringify(steps) : null
+}
+
+/** One line for each step, with the reviewers of a round below it. */
+function agents(text) {
+  const list = el('ul')
+  let group = null
+  for (const { name, round, agent, model } of JSON.parse(text)) {
+    const line = el('li', {}, `${name}: `, el('code', { textContent: agent }), ...(model ? [', ', el('code', { textContent: model })] : []))
+    if (!round) { list.append(line); continue }
+    if (group?.round !== round) {
+      group = { round, ul: el('ul') }
+      list.append(el('li', {}, round, group.ul))
+    }
+    group.ul.append(line)
+  }
+  return [list]
 }
 
 /** The job's log, one line for each entry. */

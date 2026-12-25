@@ -4,9 +4,18 @@ What changed for users in each version. The release workflow copies a version's 
 
 ## Unreleased
 
+### New
+
+- **Pause, resume and stop a job:** `/factory:pause`, `/factory:resume` and `/factory:stop`, or buttons in the app. Pause stops a job's agents at once and keeps its work. Stop ends the job for good, and deletes and closes nothing. (#53)
+- **Notifications:** the app tells you when a job of any listed project needs you, also while its window is minimized. macOS asks for your permission first. (#50)
+- **What a builder is doing:** in the app, a job's card shows the builder's current step and for how long it has been running, and the job's details list its steps live. (#52)
+- **Agents and models:** a job's details in the app show which agent and Claude model did each step. (#54)
+- **Get tickets:** a button in the app that looks for new tickets now, as `/factory:intake` does. (#51)
+
 ### Changed
 
-- **One version number:** the program and the desktop app now have the plugin's version, and a release has one tag, such as `v0.6.1`.
+- **`/factory:intake` says so when it finds no new tickets.** (#51)
+- **One version number:** the program and the desktop app now have the plugin's version, and a release has one tag, such as `v0.7.0`. (#43)
 
 ### Removed
 

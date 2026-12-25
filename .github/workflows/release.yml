@@ -1,4 +1,4 @@
-# Publishes a tag such as v0.6.1, with its notes from CHANGELOG.md. If core/Cargo.toml has the same version, it also
+# Publishes a tag such as v0.7.0, with its notes from CHANGELOG.md. If core/Cargo.toml has the same version, it also
 # builds the programs. Then copy the lines at the end of the release notes into scripts/core.lock: the plugin runs
 # only downloads whose SHA-256 is there.
 name: Release

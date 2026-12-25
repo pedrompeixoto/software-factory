@@ -1084,6 +1084,10 @@ pub fn end(e: &mut Engine, id: &str, outcome: &str, why: &str) -> Result<()> {
         let agent = e.project.run(id)?["agents"]["fix"].clone();
         if agent["session"] == e.session.as_str() {
             e.once.push(json!({ "do": "stop-agent", "job": id, "to": agent["agent"] }));
+            // A stopped agent gets no more work, so the next build starts a new one.
+            e.edit(id, |run| {
+                run["agents"].as_object_mut().map(|a| a.remove("builder"));
+            })?;
         }
         drop_fix(e, id, &mut w, &p)?;
         forget_fix(e, id)?;

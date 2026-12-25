@@ -21,7 +21,7 @@ Do all of its actions, then report results as below. Each report prints the next
 | `schedule` | Look with CronList if the `prompt` is scheduled at that interval. If not, create it with CronCreate, recurring, and not at minute 0 or 30. Tell the user once that it stops when this session closes, and that auto mode suits it best. |
 | `unschedule` | Delete the schedule of that `prompt` with CronDelete. |
 | `listen` | Run `factory wait` with Bash in the background. It ends when the user asks for something in the app: then start it again, and run `factory next`. |
-| `stop-agent` | Stop the agent `to` with TaskStop. |
+| `stop-agent` | Stop the agent `to` with TaskStop. If it has ended already, go on. A stopped agent has no result: never run `factory done` for it, also if a message from it comes later. |
 
 **When an agent finishes,** run `factory done <job> <step>`. The program reads the agent's file: the agent's message to you isn't the result. After `run`, add `pass` or `fail`, and for `fail` write the reason to `.factory/inbox/<job>.md` first.
 
