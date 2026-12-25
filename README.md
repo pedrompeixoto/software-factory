@@ -223,11 +223,10 @@ Each agent has a default model. To save cost or get a stronger review, choose ot
 
 | Agent | Default |
 |---|---|
-| `intake` | `claude-opus-5-6`, a pinned version |
-| `planner`, `builder`, `approver` | `opus` |
+| `intake`, `planner`, `builder`, `approver` | `opus` |
 | `review-ui-ux`, `review-security`, `review-code` | `sonnet` |
 
-- **Values** are `default`, `opus`, `sonnet`, `haiku` and `fable`. An agent that you leave out, or set to `default`, uses the model in the table. Full model ids don't work here, so `intake: opus` may run another Opus version than the pinned one.
+- **Values** are `default`, `opus`, `sonnet`, `haiku` and `fable`. An agent that you leave out, or set to `default`, uses the model in the table. Full model ids don't work here.
 - **A change applies from the next factory command.** `/tasks` shows the model that a running agent uses. The app shows it too: on the job's card while the agent works, and in the job's details also after the job is done.
 - **A weaker model for `approver` or `review-security` weakens a safety check**, above all with `merge: auto`.
 

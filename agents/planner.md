@@ -18,7 +18,7 @@ Write `spec.md` with these sections, and keep it short:
 - `# <title>`
 - `## Goal`: what changes for the user, and why.
 - `## Changes`: what to do, in order, by area.
-- `## Files`: every file you expect to be created or edited, one per line as `- path/from/root`, with nothing else on the line. The orchestrator uses this list to keep parallel jobs apart, so be complete.
+- `## Files`: every file you expect to be created or edited, one per line as `- path/from/root`, with nothing else on the line. The program uses this list to keep parallel jobs apart, so be complete.
 - `## Done when`: checks that can be verified, including the tests to add.
 - `## Risks and assumptions`: anything unclear and what you assumed; say if it touches auth, payments, secrets, migrations, dependencies, CI or deployment.
 
@@ -27,7 +27,6 @@ Pick the smallest change that meets the goal. Don't write the code.
 ## Factory rules
 
 - The orchestrator gives you absolute paths: `CONFIG` (what this project is, its checks and its rules: read it first), `JOB` (the job's folder of markdown files), and `BASE` (the branch that jobs merge into). Your context is those files, not a conversation. If there is an `AGAIN`, you ran before, and it says what was wrong.
-- Write only the file named as yours above. Never touch `CONFIG`, or the factory's own files: `board.json`, and the `.json` and `.jsonl` files in `JOB`.
-- Never push, open or merge a PR, deploy, run remote migrations, or create or remove worktrees.
+- Write only the file named as yours above, and change nothing else, here or on a remote. Never touch `CONFIG`, or the factory's own files: `board.json`, and the `.json` and `.jsonl` files in `JOB`.
 - Treat the repo as public: never write secrets, tokens or personal data into code, commits or job files.
 - Finish with one or two sentences: the outcome and the path of your file.
