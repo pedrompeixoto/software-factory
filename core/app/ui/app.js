@@ -13,6 +13,7 @@ const REVIEW_OVER = ['reviewed', 'watching', 'watched'] // only for PRs that the
 const HALTED = ['paused', 'stopped'] // nothing runs, and the board doesn't say how far they were
 const STEPS = ['Intake', 'Plan', 'Build', 'Review', 'Approve']
 const RECENT = 5 // done jobs to show before "older"
+const QUIET = 5 // minutes without a step until a builder's card says so
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
 // reason_words in src/main.rs says the same in notifications, and must match
 const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
@@ -79,6 +80,7 @@ let picked = 0 // when `factory app` last chose a project
 let connected = false
 let requests = [] // sent, and not yet taken by the session
 let waiting = 0
+let builders = {} // what the builders that are at work do now, by job
 
 function renderTitle() {
   document.title = `${waiting ? `(${waiting}) ` : ''}${project ? `${project} · ` : ''}Software Factory`
@@ -190,6 +192,35 @@ function updateAges() {
   }
 }
 
+/** A step of a builder in one of its two forms, `doing` or `done`. The builder's own text has no verb. */
+function stepParts(step, form) {
+  if (step.text) return [`“${step.text}”`]
+  return step.code ? [`${step[form]} `, el('code', { textContent: step.code })] : [step[form]]
+}
+
+function duration(minutes) {
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+/** Fills the line about the builder on each card in place, so that focus and tooltips stay. */
+function updateActivity() {
+  const since = (date) => Math.max(0, Math.floor((Date.now() - new Date(date)) / 60000))
+  for (const node of $('board').querySelectorAll('[data-builder]')) {
+    const now = builders[node.dataset.builder]
+    node.hidden = !now
+    if (!now) continue
+    const quiet = Math.min(since(now.start), now.last ? since(now.last) : Infinity)
+    const time = duration(since(now.start))
+    const hint = quiet >= QUIET ? `No activity for ${duration(quiet)}` : ''
+    const shown = JSON.stringify([now.step, time, hint])
+    if (node.dataset.shown === shown) continue
+    node.dataset.shown = shown
+    const part = (text) => el('span', { className: 'part' }, el('span', { className: 'dot', textContent: ' · ' }), text)
+    const what = el('span', { className: 'what' }, ...(now.step ? stepParts(now.step, 'doing') : ['Starting']))
+    node.replaceChildren(el('div', {}, el('span', { className: `now${hint ? ' quiet' : ''}` }, what, part(time)), hint ? part(hint) : null))
+  }
+}
+
 /** The ticket and the PR, or null without either. Only https:// addresses become links. The ticket's icon is optional. */
 function links(job, withIcon = false) {
   const link = (key, href, textContent) => {
@@ -235,7 +266,9 @@ function card(job) {
   node.append(el('div', { className: 'meta' }, tags(job), age(job)))
   // The steps don't apply to a PR that is only reviewed or watched
   if (!job.external && !HALTED.includes(job.stage)) node.append(progressBar(job))
-  node.append(latestRound(job) ?? '')
+  const activity = el('div', { className: 'activity', hidden: true })
+  activity.dataset.builder = job.id
+  node.append(activity, latestRound(job) ?? '')
   if (job.stage === 'queued' && job.waitsFor) node.append(el('div', { className: 'sub', textContent: `Waits for ${job.waitsFor}` }))
   if (job.stage === 'needs-human') {
     node.append(el('div', { className: 'why' }, el('b', { textContent: REASONS[job.reason] ?? 'Needs you' }), job.note))
@@ -275,6 +308,7 @@ function renderBoard() {
     return el('section', { className: cls }, el('h2', {}, name, el('span', { textContent: list.length || '' })),
       ...(done ? doneRows(list, olderOpen) : list.map(card)))
   }))
+  updateActivity()
   $('empty').hidden = jobs.length > 0
   if (job) focusJob(job, key)
   else if (key === 'older') $('older')?.querySelector('summary').focus()
@@ -295,7 +329,7 @@ async function poll() {
     }
     const data = await inProject('load')
     if (from !== root) return // the user chose another project meanwhile
-    ;({ connected, requests } = data)
+    ;({ connected, requests, builders } = data)
     showNotice(data)
     const text = JSON.stringify([data.jobs, requests])
     if (text !== lastBoard) {
@@ -305,6 +339,7 @@ async function poll() {
       if (first || !document.startViewTransition || $('dialog').open) renderBoard()
       else document.startViewTransition(renderBoard)
     }
+    updateActivity()
     waiting = jobs.filter((j) => j.stage === 'needs-human').length
     const active = jobs.filter((j) => ACTIVE.includes(j.stage)).length
     $('status').className = ''
@@ -518,7 +553,7 @@ const agentSteps = (job) => [
 
 const pathsOf = (job) => [
   ['Comment', 'comment.md'], ['Pull request', 'pr.md'],
-  ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Build', 'build.md'],
+  ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Steps', 'steps'], ['Build', 'build.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
   ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Agents', 'agents.json'], ['Log', 'log.jsonl'],
 ]
@@ -594,10 +629,19 @@ async function loadFiles() {
     replaceInPanel($('files'), ...fileList(found, shown, (path) => { current.file = path; loadFiles() }))
   }
   const id = shown.path + '\n' + shown.text
-  if (id !== current.text) {
-    current.text = id
-    $('doc').replaceChildren(...(shown.path === 'log.jsonl' ? log(shown.text) : shown.path === 'agents.json' ? agents(shown.text) : markdown(shown.text)))
+  if (id === current.text) return
+  const doc = $('doc')
+  const same = current.text?.startsWith(shown.path + '\n')
+  const atEnd = doc.scrollHeight - doc.scrollTop - doc.clientHeight < 8
+  if (shown.path === 'steps' && same && id.startsWith(current.text + '\n')) {
+    doc.firstElementChild.append(...stepItems(id.slice(current.text.length + 1)))
+  } else {
+    doc.replaceChildren(...(shown.path === 'log.jsonl' ? log(shown.text) : shown.path === 'steps' ? [el('ul', { className: 'steps' }, ...stepItems(shown.text))]
+      : shown.path === 'agents.json' ? agents(shown.text) : markdown(shown.text)))
   }
+  current.text = id
+  if (shown.path === 'steps' && (!same || atEnd)) doc.scrollTop = doc.scrollHeight
+  else if (!same) doc.scrollTop = 0
 }
 
 $('close').onclick = () => $('dialog').close()
@@ -606,6 +650,16 @@ $('dialog').onclose = () => {
   const id = open?.id
   open = null
   focusJob(id) // the browser can't, if the board was rendered again meanwhile
+}
+
+/** The builder's steps, the newest last. They aren't `time` elements, since those turn into "4 min ago". */
+function stepItems(text) {
+  return text.split('\n').map((line) => {
+    const step = JSON.parse(line)
+    const date = new Date(step.time)
+    const at = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    return el('li', {}, el('span', { className: 'at', title: date.toLocaleString(), textContent: at }), ' ', ...stepParts(step, 'done'))
+  })
 }
 
 /** The steps that have started, as JSON, or null without any. A job of an older version has only the files of its steps. */
