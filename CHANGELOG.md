@@ -2,6 +2,12 @@
 
 What changed for users in each version. The release workflow copies a version's section into its GitHub release.
 
+## Unreleased
+
+### New
+
+- **The model on the card:** in the app, a job's card shows which Claude model works on it now, such as "Opus 5.6".
+
 ## 0.7.0: Pause, resume and stop jobs (2026-12-25)
 
 ### New
