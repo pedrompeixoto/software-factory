@@ -296,6 +296,7 @@ impl Engine {
                 }
             }
             self.promote()?;
+            self.start_ready(&mut seen)?;
             if self.project.board()? == before {
                 break;
             }
@@ -415,6 +416,57 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// With `next: auto`, gives the slots that are still free to ready tickets, in the order of the backlog.
+    /// A job in `seen` already failed or got its actions. One that fails here is added to it.
+    fn start_ready(&mut self, seen: &mut Vec<String>) -> Result<()> {
+        if !self.config.auto_next() {
+            return Ok(());
+        }
+        for line in tickets::unchecked(&self.project.backlog()) {
+            // Without a free slot, `start_auto` would queue the job.
+            if self.active()? >= self.config.parallel() {
+                break;
+            }
+            let Some((ticket, _, _)) = tickets::of_line(&line) else { continue };
+            let Some(job) = tickets::job_of(self, &ticket, false)? else { continue };
+            let id = text(&job, "id").to_string();
+            if seen.contains(&id) || !self.starts_by_itself(&id)? {
+                continue;
+            }
+            match self.start_auto(&id) {
+                Ok(()) => self.tell(&id, format!("{id} started by itself.")),
+                Err(e) => {
+                    if self.job(&id)?["stage"] == "ready" {
+                        let _ = self.project.change("set", &id, "", &[("auto", "true")]); // so that the next command can try again
+                    }
+                    self.tell(&id, format!("{id} couldn't start by itself: {e} The next command tries again."));
+                    seen.push(id);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// If a job starts without the user, as soon as a slot is free.
+    fn starts_by_itself(&self, id: &str) -> Result<bool> {
+        let job = self.job(id)?;
+        let ticket = text(&job["ticket"], "id");
+        let lines = tickets::unchecked(&self.project.backlog());
+        Ok(rules::starts_by_itself(&rules::Waiting {
+            auto_next: self.config.auto_next(),
+            stage: text(&job, "stage"),
+            auto: job["auto"] == true,
+            listed: lines.iter().filter_map(|l| tickets::of_line(l)).any(|(t, _, _)| t.eq_ignore_ascii_case(ticket)),
+            outside_author: self.project.read(id, "ticket.md").is_none() || self.outside(id),
+        }))
+    }
+
+    /// What to say about a ready job that the user has to start.
+    fn how_to_start(&self, id: &str) -> String {
+        let why = if self.config.auto_next() && self.outside(id) { " It waits for you because someone outside the project wrote its ticket." } else { "" };
+        format!("Start it with /factory:next, or in the app.{why}")
     }
 
     /// The job's step. An older version had none, so take it from the stage.
@@ -761,7 +813,10 @@ impl Engine {
                     run["step"] = json!("plan");
                     keep_builder(run);
                 })?;
-                self.tell(id, format!("{id} is ready. Start it with /factory:next, or in the app."));
+                // One that starts by itself is told when it does.
+                if !self.starts_by_itself(id)? {
+                    self.tell(id, format!("{id} is ready. {}", self.how_to_start(id)));
+                }
                 Ok(())
             }
             Next::Human(reason, note) => {
@@ -1204,7 +1259,8 @@ impl Engine {
         let say = match (text(&now, "stage"), now["waitsFor"].as_str()) {
             ("needs-human", _) if text(&now, "note").is_empty() => format!("{title} waits for you again."),
             ("needs-human", _) => format!("{title} waits for you again: {}", text(&now, "note")),
-            ("ready", _) => format!("{title} is ready again. Start it with /factory:next, or in the app."),
+            ("ready", _) if self.starts_by_itself(id)? => format!("{title} is ready again. It starts when a slot is free."),
+            ("ready", _) => format!("{title} is ready again. {}", self.how_to_start(id)),
             ("queued", Some(other)) => format!("{title} is queued. It goes on when {other} is done, since both change the same files."),
             ("queued", None) => format!("{title} is queued. It goes on when a slot is free."),
             _ => format!("{title} goes on."),
@@ -1243,7 +1299,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Starts a job that automatic intake took in.
+    /// Starts a job that automatic intake took in, for the user or with `next: auto`.
     pub fn start_auto(&mut self, id: &str) -> Result<()> {
         self.project.change("set", id, "", &[("auto", "false")])?;
         let job = self.job(id)?;

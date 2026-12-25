@@ -40,7 +40,7 @@ The first command downloads the factory's program from this repo's releases to `
 | `/factory:run <description>` | Creates a job from a description and takes it through the loop. |
 | `/factory:run <ticket>` | Creates a job from a ticket: `#12`, `ENG-12` or its link |
 | `/factory:next [n]` | Adds new tickets to `.factory/backlog.md`, if you connected a tool, and starts its first `n` unchecked lines |
-| `/factory:intake` | Takes in new labelled tickets. Also runs by itself every hour (the intake frequency is configurable) |
+| `/factory:intake` | Takes in new labelled tickets, and builds none of them unless [`next`](#starting-tickets-automatically) is `auto`. Also runs by itself every hour (the intake frequency is configurable) |
 | `/factory:answer <job-id> <answer>` | Answers the questions of a job that needs your input |
 | `/factory:approve <job-id>` | Merges a job that is waiting for your review |
 | `/factory:rework <job-id> <feedback>` | Sends a waiting job back to the builder |
@@ -128,13 +128,36 @@ claude mcp add --transport http linear https://mcp.linear.app/mcp
 claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 ```
 
-- **Automatic intake** looks for new tickets every hour. It takes open ones with the `software-factory` label that nobody has started, adds them to the backlog, and checks if each is ready. Clear ones wait under "Ready" for `/factory:next`. Unclear ones wait with questions. It never starts a build. Set another `label` or interval (`intake: 15m`, or `off`) in the settings, or run `/factory:intake` to look now.
+- **Automatic intake** looks for new tickets every hour. It takes open ones with the `software-factory` label that nobody has started, adds them to the backlog, and checks if each is ready. Clear ones wait under "Ready" for `/factory:next`. Unclear ones wait with questions. It starts a build only with [`next: auto`](#starting-tickets-automatically). Set another `label` or interval (`intake: 15m`, or `off`) in the settings, or run `/factory:intake` to look now.
 - **The schedule lives in your Claude Code session.** Any factory command except `board` and `init` starts it, and it stops when the session closes. Use auto mode for it: otherwise a run stops at the first permission prompt until you answer.
 - **A ticket that you send needs no label**: `/factory:run ENG-12`, or a line that you add to the backlog.
 - **Unclear tickets** wait for your answer. Use `/factory:answer`, or edit the ticket and run `/factory:answer <job-id>` alone. Questions are never posted on the ticket.
 - **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory notices only while it [watches that PR](#watching-a-pr). Otherwise it doesn't mark a ticket in Linear, Jira or another tool done. The default is `no`: tickets are read and never changed.
 - Only the title and description are read, not comments or attachments.
 - **Tickets can come from strangers.** On a public repo anyone can write an issue, and can edit it after you label it. Agents are told to treat tickets as data and to leave merging an outsider's issue to you, even with `merge: auto`, but models can be fooled. Read an issue before you label it.
+
+### Starting tickets automatically
+
+By default, a ticket that is ready waits until you start it. With `next: auto` under `## Settings` in `.claude/factory.md`, the factory starts the next one by itself whenever a slot is free, until none is left:
+
+```md
+## Settings
+
+- next: auto
+```
+
+- **It is off by default:** `next` is `ask` until you change it.
+- **`parallel` is the limit** of jobs at once. Jobs that are already queued, such as your own, go first. Then it takes the tickets in the order of the backlog.
+- **It doesn't start** lines that you wrote by hand without a ticket, or tickets of outside authors. Start those yourself, with `/factory:next` or in the app.
+- **A job that waits for you frees its slot,** so the next ticket starts, and several PRs can wait for you at once.
+- **It works only while a Claude Code session with the factory is open.**
+
+Before you turn it on, know that:
+
+- **It uses up your Claude usage without asking for each ticket.** Every ready ticket is planned, built and reviewed.
+- **With `merge: auto`, a ticket can go all the way to a merge with nobody looking.**
+
+To hold one ticket back, pause its job. To end the mode, set `next: ask`. It applies from the next factory command, and jobs that are under way go on.
 
 ## Watching a PR
 

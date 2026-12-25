@@ -460,7 +460,7 @@ $('next').onclick = () => ask({
 })
 
 $('intake').onclick = () => ask({
-  title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it.' })],
+  title: 'Look for new tickets?', ok: 'Look now', body: [el('div', { textContent: 'It takes in the open tickets with your label, and checks if each is ready. Nothing is built until you start it, unless Ready tickets is on auto in Settings.' })],
   send: () => inProject('act', { command: 'intake', target: '', words: '' }),
 })
 
@@ -499,6 +499,7 @@ const FIELDS = {
   'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge low-risk jobs with nobody looking.'],
   'Settings base': ['Base branch', null, 'Jobs start from it and merge into it.'],
   'Settings parallel': ['Jobs at once', ['1', '2', '3']],
+  'Settings next': ['Ready tickets', ['ask', 'auto'], 'ask: they wait until you start them. auto: they start by themselves when a slot is free, except those of outside authors.'],
   'Settings watch': ['Watch', ['ask', 'auto'], 'auto: the factory watches every PR that waits, by itself.'],
   'Tickets source': ['Source', null, 'none, github, or the name of an MCP server such as linear.'],
   'Tickets project': ['Project', null, 'For GitHub: owner/repo, or empty for this repo.'],
