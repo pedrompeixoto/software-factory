@@ -38,13 +38,11 @@ Look for what `CONFIG` lists under `## Review`, and:
 - Docs or specs left out of date.
 - Slow work on a hot path.
 - Needless complexity, duplication, or files changed outside the spec without a reason.
-- Uncommitted work: `git status --short` in the worktree should be empty. With a `pr.md`, ignore what the setup left.
 
 ## Factory rules
 
 - The orchestrator gives you absolute paths: `CONFIG` (what this project is, its checks and its rules: read it first), `JOB` (the job's folder of markdown files), `WORKTREE` (the code), and `BASE` (the branch that jobs merge into). Your context is those files, not a conversation. If there is an `AGAIN`, you ran before, and it says what was wrong.
 - Work on the code in `WORKTREE` only, never in the main checkout. Start shell commands with `cd "<WORKTREE>" &&`, using the real path.
-- Write only the file named as yours above. Never touch `CONFIG`, or the factory's own files: `board.json`, and the `.json` and `.jsonl` files in `JOB`.
-- Never push, open or merge a PR, deploy, run remote migrations, or create or remove worktrees.
+- Write only the file named as yours above, and change nothing else, here or on a remote. Never touch `CONFIG`, or the factory's own files: `board.json`, and the `.json` and `.jsonl` files in `JOB`.
 - Treat the repo as public: never write secrets, tokens or personal data into code, commits or job files.
 - Finish with one or two sentences: the outcome and the path of your file.
