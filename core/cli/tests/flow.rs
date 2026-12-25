@@ -561,12 +561,43 @@ fn the_app_sends_requests() {
     factory_core::project::request(&p, "approve", "change-a", "").unwrap();
     factory_core::project::request(&p, "approve", "change-a", "").unwrap();
     factory_core::project::request(&p, "run", "Another; $(x)", "Words").unwrap();
+    assert!(w.try_run("state").unwrap().contains("No session is connected. Requests that wait: 2"), "no session ever listened");
     assert!(w.try_run("wait").unwrap().contains("asked for something"));
+    assert!(w.try_run("state").unwrap().contains("Connected to a session. Requests that wait: 2"), "it was woken");
     assert_eq!(w.todo(), ["run checks", "spawn intake"]);
     assert_eq!(factory_core::project::requests(&p).unwrap().len(), 0);
+    assert!(w.try_run("state").unwrap().contains("Connected to a session. Requests that wait: 0"), "it has yet to listen again");
     // A request that makes no sense is told, and doesn't stop the rest.
     factory_core::project::request(&p, "rework", "nope", "x").unwrap();
     assert!(w.run("next").to_string().contains("No job has the id nope"));
+}
+
+#[test]
+fn a_session_that_never_came_back_is_not_connected() {
+    let w = World::new(CONFIG);
+    let p = factory_core::project::Project { root: w.dir.join("app") };
+    w.run("next");
+    factory_core::project::request(&p, "next", "", "").unwrap();
+    w.write("listener.json", r#"{"woke":1}"#);
+    assert!(w.try_run("state").unwrap().contains("No session is connected. Requests that wait: 1"));
+}
+
+#[test]
+fn a_wait_that_a_closed_session_left_does_not_look_connected() {
+    let w = World::new(CONFIG);
+    let p = factory_core::project::Project { root: w.dir.join("app") };
+    w.run("next");
+    let session = r#""$0" wait >/dev/null 2>&1 & while [ ! -f .factory/listener.json ]; do sleep 0.1; done"#;
+    assert!(w.command("sh").args(["-c", session, env!("CARGO_BIN_EXE_factory")]).status().unwrap().success());
+    factory_core::project::request(&p, "next", "", "").unwrap();
+    for _ in 0..50 {
+        if !w.file("listener.json").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert!(!w.file("listener.json").exists());
+    assert!(w.try_run("state").unwrap().contains("No session is connected. Requests that wait: 1"));
 }
 
 #[test]

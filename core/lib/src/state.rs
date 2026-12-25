@@ -149,8 +149,33 @@ fn new_tickets(p: &Project, config: &Config, all: &Value) -> String {
     if new.is_empty() { format!("None. Looked in {repo} for the label `{label}`.{cut}\n") } else { format!("{}\n{cut}", new.join("\n")) }
 }
 
-/// If a session waits for requests from the app. `factory wait` writes the time every 2 seconds.
+/// How many seconds a session that was woken for a request counts as connected, until it listens again.
+const WAKING: i64 = 10 * 60;
+
+/// If a session is connected to the app. `factory wait` writes the time every 2 seconds, and ends to wake the session
+/// for a request. A woken session is still connected, but a busy one only reacts after its current command, which can
+/// take minutes.
 pub fn listening(p: &Project) -> bool {
     let beat = project::read_json(&p.path("listener.json"), json!({})).unwrap_or(json!({}));
-    time::now() - beat["at"].as_i64().unwrap_or(0) < 10
+    connected(&beat, time::now())
+}
+
+fn connected(beat: &Value, now: i64) -> bool {
+    let age = |key: &str| now - beat[key].as_i64().unwrap_or(0);
+    age("at") < 10 || age("woke") < WAKING
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_woken_session_stays_connected_for_a_while() {
+        let now = 1_800_000_000;
+        assert!(!connected(&json!({}), now));
+        assert!(connected(&json!({ "at": now - 9, "pid": 1 }), now));
+        assert!(!connected(&json!({ "at": now - 10, "pid": 1 }), now));
+        assert!(connected(&json!({ "woke": now - 9 * 60 }), now));
+        assert!(!connected(&json!({ "woke": now - 10 * 60 }), now));
+    }
 }
