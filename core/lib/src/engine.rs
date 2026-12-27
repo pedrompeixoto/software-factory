@@ -25,6 +25,8 @@ pub struct Engine {
     _lock: Lock,
 }
 
+const OTHER_BRANCH: &str = "The worktree is on another branch.";
+
 const REVIEW_STEPS: [(&str, &str, &str); 3] =
     [("review-ui-ux", "ui-ux", "review-ui-ux.md"), ("review-security", "security", "review-security.md"), ("review-code", "code", "review-code.md")];
 
@@ -178,6 +180,10 @@ impl Engine {
     /// Stops a job for a human, and tells the user.
     pub fn human(&mut self, id: &str, reason: &str, note: &str) -> Result<()> {
         let note = one_line(note, "Something went wrong.");
+        if self.project.run(id)?["conflict"]["approved"] == true {
+            // One that was typed before this stop was for other code.
+            while project::take_proof(&self.project, "approve", id)? {}
+        }
         self.project.change("stop", id, "needs-human", &[("reason", reason), ("note", &note)])?;
         self.edit(id, |run| {
             run["step"] = Value::Null;
@@ -884,7 +890,7 @@ impl Engine {
         } else if git::changed(&dir, &base, "HEAD")?.is_empty() {
             "The branch changes nothing."
         } else if git::line(&dir, &["branch", "--show-current"])? != format!("factory/{id}") {
-            "The worktree is on another branch."
+            OTHER_BRANCH
         } else {
             self.edit(id, |run| {
                 run["fix"] = Value::Null;
@@ -915,7 +921,7 @@ impl Engine {
         if !rules::tries_conflict(run["conflict"]["base"].as_str(), &commit) {
             self.publish(id)?;
             let why = self.not_resolved(id).unwrap_or_default();
-            return self.human(id, "pr", &format!("{} The builder has already tried to resolve them. {why}", conflicts_in(&base, paths)));
+            return self.human(id, "pr", &conflict_note(&base, &why, " The builder has already tried to resolve them.", paths));
         }
         let list: String = paths.iter().map(|p| format!("- `{}`\n", clean(p))).collect();
         self.project.save(id, "conflict.md", &format!("# Conflict\n\n- Base: {base}\n- Commit: {commit}\n\n## Files\n\n{list}"))?;
@@ -968,12 +974,14 @@ impl Engine {
         let (dir, base, run) = (self.worktree(id), self.base(id)?, self.project.run(id)?);
         let paths = files(&self.project.read(id, "conflict.md").unwrap_or_default());
         let own = git::line(&dir, &["branch", "--show-current"]).is_ok_and(|b| b == format!("factory/{id}"));
-        let back = if own { git::set_aside(&dir, id, text(&run["conflict"], "from"), "Dropped conflict fix") } else { fail("Its worktree is on another branch.") };
+        let back = if own { git::set_aside(&dir, id, text(&run["conflict"], "from"), "Dropped conflict fix") } else { fail("") };
         let left = match &back {
             Ok(Some(branch)) => format!(" What the builder did is in the branch {branch}."),
             Ok(None) => String::new(),
-            Err(e) => format!(" Its branch couldn't be taken back to where it was: {e}"),
+            Err(_) if !own => " Its worktree is on another branch, so it stays as it is.".into(),
+            Err(e) => format!(" Its branch couldn't be taken back to where it was: {}", e.chars().take(120).collect::<String>()),
         };
+        let why = if !own && why == OTHER_BRANCH { "" } else { why };
         if back.is_ok() {
             self.publish(id)?;
         }
@@ -983,7 +991,7 @@ impl Engine {
                 run["reviewed"] = Value::Null; // nobody reviewed what is there now, so it can't merge
             }
         })?;
-        self.human(id, "pr", &format!("{}{left} {why}", conflicts_in(&base, &paths)))
+        self.human(id, "pr", &conflict_note(&base, why, &left, &paths))
     }
 
     /// Drops `conflict.md` once its conflict is resolved, since the builder takes one that exists as open.
@@ -1095,6 +1103,9 @@ impl Engine {
         }
         if !git::clean(&dir)? {
             return self.human(id, "pr", "Its worktree has work that isn't committed. Commit or remove it first.");
+        }
+        if git::line(&dir, &["branch", "--show-current"])? != branch {
+            return self.human(id, "pr", OTHER_BRANCH); // before anything of it is pushed
         }
         git::fetch(&dir, &base)?;
         if git::remote_head(&dir, "origin", &branch)?.is_some() {
@@ -1539,15 +1550,59 @@ pub fn files(spec: &str) -> Vec<String> {
     part.lines().filter_map(|l| l.trim().strip_prefix("- ")).map(|l| l.trim().trim_matches('`').to_string()).filter(|l| !l.is_empty()).collect()
 }
 
-fn conflicts_in(base: &str, paths: &[String]) -> String {
-    let more = if paths.len() > 3 { ", and more" } else { "" };
-    let some = paths.iter().take(3).map(|p| clean(p)).collect::<Vec<_>>().join(", ");
-    if some.is_empty() { format!("It has conflicts with {base}.") } else { format!("It has conflicts with {base} in {some}{more}.") }
+/// What the board says about conflicts that the user has to look at. The reason comes first, and the paths get the room
+/// that is left. `conflict.md` has all of both.
+fn conflict_note(base: &str, why: &str, left: &str, paths: &[String]) -> String {
+    let end = format!("{left} Use rework to say what to do.");
+    let start = format!("It has conflicts with {base}.");
+    let elsewhere = " The files are in conflict.md.";
+    let size = |t: &str| t.chars().count();
+    let mut why = one_line(why, "");
+    let room = NOTE_SIZE.saturating_sub(size(&start) + size(&end) + size(elsewhere) + 1);
+    if size(&why) > room {
+        let part: String = why.chars().take(room.saturating_sub(1)).collect();
+        why = format!("{}…", part.rsplit_once(' ').map_or(part.as_str(), |(words, _)| words));
+    }
+    let note = format!("{start} {why}{end}");
+    // As many whole paths as fit, but at most three.
+    let list = (1..=paths.len().min(3)).rev().map(|n| {
+        let more = if paths.len() > n { ", and more" } else { "" };
+        format!(" Files: {}{more}.", paths[..n].iter().map(|p| clean(p)).collect::<Vec<_>>().join(", "))
+    });
+    let files = list.into_iter().find(|l| size(&note) + size(l) <= NOTE_SIZE).unwrap_or(elsewhere.into());
+    note + &files
 }
+
+/// The most characters that a note on the board has.
+const NOTE_SIZE: usize = 400;
 
 /// Text for one line on the board. `null` would clear the field.
 pub fn one_line(text: &str, empty: &str) -> String {
     let line = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
-    let line: String = line.chars().take(400).collect();
+    let line: String = line.chars().take(NOTE_SIZE).collect();
     if line.is_empty() || line == "null" { empty.to_string() } else { line }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_about_conflicts_keeps_the_reason() {
+        let paths = |n: usize| -> Vec<String> { (0..n).map(|i| format!("src/main/java/com/acme/billing/InvoiceService{i}.java")).collect() };
+        let note = conflict_note("main", "Red or blue?", " It is in the branch x.", &["a.txt".into()]);
+        assert_eq!(note, "It has conflicts with main. Red or blue? It is in the branch x. Use rework to say what to do. Files: a.txt.");
+        // The paths make room for the reason.
+        let why = format!("{}Red or blue?", "The two sides want something else. ".repeat(6));
+        let note = conflict_note("main", &why, " It is in the branch x.", &paths(3));
+        assert!(note.contains(&why) && note.ends_with("InvoiceService0.java, and more."), "{note}");
+        // A reason that is too long by itself shows that it was cut.
+        let note = conflict_note("main", &why.repeat(3), " It is in the branch x.", &paths(3));
+        assert!(note.contains("… It is in the branch x. Use rework to say what to do. The files are in conflict.md."), "{note}");
+        for n in 0..6 {
+            for words in 0..500 {
+                assert!(conflict_note("main", &"w ".repeat(words), " Left.", &paths(n)).chars().count() <= NOTE_SIZE, "{n} {words}");
+            }
+        }
+    }
 }

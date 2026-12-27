@@ -1023,6 +1023,8 @@ fn ready(e: &mut Engine, id: &str, w: &Value, pr: &Value, p: &Place, head: &str)
         ""
     } else if !approved {
         "The approver wanted you to look at it."
+    } else if e.project.run(id)?["conflict"]["approved"] == true {
+        "Its conflicts were resolved after you approved it."
     } else if e.outside(id) {
         "Someone outside the project wrote the ticket."
     } else if !["", "APPROVED"].contains(&text(pr, "reviewDecision")) {

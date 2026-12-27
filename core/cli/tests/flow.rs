@@ -1586,7 +1586,7 @@ fn a_conflict_that_needs_a_choice_waits_for_the_user() {
     w.write("jobs/change-a/conflict.md", &format!("{page}\n## Not resolved\n\nChoose between red and blue.\n"));
     w.run("done change-a build");
     let note = w.note(id);
-    assert!(note.contains("conflicts with main in src/a.txt") && note.contains("red and blue") && !note.contains("factory-dropped"), "{note}");
+    assert!(note.contains("Files: src/a.txt.") && note.contains("red and blue") && !note.contains("factory-dropped"), "{note}");
     w.is_back(id, &old);
 
     // The same conflict isn't tried again. The next one is.
@@ -1672,10 +1672,14 @@ fn a_conflict_on_another_branch_resets_nothing() {
     w.commit(&w.worktree(id), "src/b.txt", "extra");
     let head = w.git(id, "rev-parse HEAD");
     w.run("done change-a build");
-    assert!(w.note(id).contains("another branch"));
+    assert_eq!(w.note(id).matches("another branch").count(), 1);
     assert_eq!((w.git(id, "rev-parse HEAD"), w.git(id, "branch --show-current")), (head, "mine".into()));
     assert_eq!(w.sh("git -C fake/repo.git branch --list 'factory/*'"), "", "work that nobody reviewed isn't published");
-    // Not even the user's approval merges it.
+    w.approve(id);
+    assert!(w.note(id).contains("another branch"));
+    assert_eq!(w.sh("git -C fake/repo.git branch --list 'factory/*'"), "", "an approval doesn't publish it either");
+    // Not even the user's approval merges it, once it is on the job's branch.
+    w.git(id, "checkout -q -B factory/change-a");
     w.sh(&format!("cd {} && ! git merge -q origin/main >/dev/null && echo both > src/a.txt && git add -A && git commit -qm m", w.worktree(id)));
     w.approve(id);
     w.run("done change-a checks pass");
@@ -1695,7 +1699,9 @@ fn an_approval_from_before_a_conflict_does_not_count() {
     w.resolve(id, "both");
     w.run("done change-a build");
     w.review(id, 2, ["PASS"; 3]);
+    w.types("factory:approve", id); // too early: it isn't about code that waits for the user
     w.decide(id, "APPROVE");
+    assert!(w.try_run("approve change-a").unwrap_err().contains("no sign that the user approved"));
     let note = w.note(id);
     assert!(note.contains("Ready to merge") && note.contains("after you approved it"), "{note}");
     assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "theirs");
@@ -1774,5 +1780,26 @@ fn a_conflict_names_its_files_whole() {
         assert_eq!(page.matches(&format!("- `{file}`\n")).count(), 1, "{page}");
     }
     w.run("done change-a build");
-    assert!(w.note(id).contains("in src/a.txt, src/b c.txt, src/d\"e.txt, and more."), "{}", w.note(id));
+    assert!(w.note(id).contains("Files: src/a.txt, src/b c.txt, src/d\"e.txt, and more."), "{}", w.note(id));
+}
+
+#[test]
+fn a_watch_says_that_a_new_approval_is_needed() {
+    let w = World::new(&AUTO.replace("- base: main", "- base: main\n- watch: auto"));
+    let id = "change-a";
+    w.fake("checks", &check("pass"));
+    w.until_review(id, "Change a");
+    w.review(id, 1, ["PASS"; 3]);
+    w.decide(id, "ESCALATE");
+    w.run("next");
+    w.base_moves("theirs");
+    w.approve(id);
+    w.resolve(id, "both");
+    w.run("done change-a build");
+    w.review(id, 2, ["PASS"; 3]);
+    w.decide(id, "APPROVE");
+    w.run("next");
+    let next = w.run("watch change-a");
+    assert!(told(&next).iter().any(|t| t.contains("didn't merge by itself: Its conflicts were resolved after you approved it")), "{next}");
+    assert_eq!((w.stage(id), w.sh("git -C fake/repo.git show main:src/a.txt")), ("needs-human".into(), "theirs".into()));
 }

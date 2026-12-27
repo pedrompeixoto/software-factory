@@ -102,7 +102,7 @@ If a job has conflicts with your base branch when it is about to be approved or 
 
 - **The result is reviewed like new code:** the checks and all three reviews run again. These rounds don't count as fix rounds.
 - **An earlier approval doesn't cover it.** If you had approved the job, it needs your approval again, also with `merge: auto`.
-- **It waits for you** if the builder can't resolve the conflicts, or if you have to choose between two behaviors. The job then shows the files and the reason, and its branch is as it was before. `/factory:rework` tells the builder what to do.
+- **It waits for you** if the builder can't resolve the conflicts, or if you have to choose between two behaviors. The job then shows the reason and the files, with the full text under Conflict in the app, and its branch is as it was before. `/factory:rework` tells the builder what to do.
 - **Work that was dropped** is kept in a local branch, `factory-dropped/<job-id>-<n>`.
 
 ## Tickets
