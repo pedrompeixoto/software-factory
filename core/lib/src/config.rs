@@ -83,7 +83,7 @@ impl Config {
             ("Tickets", "source", "none"),
             ("Tickets", "project", ""),
             ("Tickets", "label", "software-factory"),
-            ("Tickets", "assignee", "anyone"),
+            ("Tickets", "assignee", "me"),
             ("Tickets", "intake", "1h"),
             ("Tickets", "update", "no"),
         ]);
@@ -132,7 +132,7 @@ impl Config {
         self.get("next") == "auto"
     }
 
-    /// If only tickets that are assigned to the user are taken in.
+    /// If only tickets that are assigned to the user are taken in. That is the default.
     pub fn only_mine(&self) -> bool {
         self.get("assignee") == "me"
     }
@@ -312,20 +312,20 @@ mod tests {
     }
 
     #[test]
-    fn takes_tickets_of_anyone_unless_told() {
-        for text in ["", "## Tickets\n- label: go\n", "## Tickets\n- assignee:\n", "## Tickets\n- assignee: anyone\n", "## Settings\n- assignee: me\n"] {
+    fn takes_only_tickets_of_the_user_unless_told() {
+        for text in ["", "## Tickets\n- label: go\n", "## Tickets\n- assignee:\n", "## Tickets\n- assignee: me\n", "## Settings\n- assignee: anyone\n"] {
             let c = Config::parse(text);
-            assert_eq!((c.get("assignee"), c.only_mine()), ("anyone", false), "{text}");
+            assert_eq!((c.get("assignee"), c.only_mine()), ("me", true), "{text}");
             assert!(c.settings.iter().all(|s| s.ignored.is_none()), "{text}");
         }
-        assert!(Config::parse("## Tickets\n- assignee: me\n").only_mine());
+        assert!(!Config::parse("## Tickets\n- assignee: anyone\n").only_mine());
         let c = Config::parse("## Tickets\n- assignee: octocat\n");
-        assert_eq!((c.get("assignee"), c.find("Tickets", "assignee").unwrap().ignored.as_deref()), ("anyone", Some("octocat")));
+        assert_eq!((c.get("assignee"), c.find("Tickets", "assignee").unwrap().ignored.as_deref()), ("me", Some("octocat")));
 
-        let new = set("## Tickets\n- label: go\n", "Tickets", "assignee", "me").unwrap();
-        assert_eq!(new, "## Tickets\n- label: go\n- assignee: me\n");
-        assert!(!Config::parse(&set(&new, "Tickets", "assignee", "anyone").unwrap()).only_mine());
-        for bad in ["octocat", "@me", "ME", ""] {
+        let new = set("## Tickets\n- label: go\n", "Tickets", "assignee", "anyone").unwrap();
+        assert_eq!(new, "## Tickets\n- label: go\n- assignee: anyone\n");
+        assert!(Config::parse(&set(&new, "Tickets", "assignee", "me").unwrap()).only_mine());
+        for bad in ["octocat", "@me", "Anyone", ""] {
             assert!(set(TEXT, "Tickets", "assignee", bad).is_err(), "{bad}");
         }
     }

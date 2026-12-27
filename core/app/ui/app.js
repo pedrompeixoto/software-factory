@@ -580,7 +580,7 @@ const FIELDS = {
   'Tickets source': ['Source', null, 'none, github, or the name of an MCP server such as linear.'],
   'Tickets project': ['Project', null, 'For GitHub: owner/repo, or empty for this repo.'],
   'Tickets label': ['Label', null, 'Automatic intake takes only tickets with it.'],
-  'Tickets assignee': ['Assigned to', ['anyone', 'me'], 'me: automatic intake takes only tickets that are also assigned to you.'],
+  'Tickets assignee': ['Assigned to', ['me', 'anyone'], 'me: automatic intake takes only tickets that are also assigned to you. anyone: every ticket with the label.'],
   'Tickets intake': ['Look every', null, 'Such as 15m, 1h or 1d, or off.'],
   'Tickets update': ['Change tickets', ['no', 'yes'], 'yes: the factory moves tickets on, and closes them.'],
 }

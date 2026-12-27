@@ -112,7 +112,7 @@ New tickets go to the end of the backlog. Reorder the lines as you like.
 - source: linear
 - project: ENG
 - label: software-factory
-- assignee: anyone
+- assignee: me
 - intake: 1h
 - update: yes
 ```
@@ -130,10 +130,10 @@ claude mcp add --transport http linear https://mcp.linear.app/mcp
 claude mcp add --transport http jira https://mcp.atlassian.com/v1/mcp
 ```
 
-- **Automatic intake** looks for new tickets every hour. It takes open ones with the `software-factory` label that nobody has started, adds them to the backlog, and checks if each is ready. Clear ones wait under "Ready" for `/factory:next`. Unclear ones wait with questions. It starts a build only with [`next: auto`](#starting-tickets-automatically). Set another `label` or interval (`intake: 15m`, or `off`) in the settings, or run `/factory:intake` to look now.
+- **Automatic intake** looks for new tickets every hour. It takes open ones that have the `software-factory` label, are assigned to you, and that nobody has started, adds them to the backlog, and checks if each is ready. Clear ones wait under "Ready" for `/factory:next`. Unclear ones wait with questions. It starts a build only with [`next: auto`](#starting-tickets-automatically). Set another `label` or interval (`intake: 15m`, or `off`) in the settings, or run `/factory:intake` to look now.
 - **The schedule lives in your Claude Code session.** Any factory command except `board` and `init` starts it, and it stops when the session closes. Use auto mode for it: otherwise a run stops at the first permission prompt until you answer.
 - **A ticket that you send needs no label**: `/factory:run ENG-12`, or a line that you add to the backlog.
-- **`assignee`**: with `me`, the factory takes in only tickets that have the label and are assigned to you, the account that is signed in to `gh` or to the MCP server. Several assignees are fine if you are one of them, and tickets without an assignee are left out. If it can't tell who is signed in, it takes in none. A ticket that you send with `/factory:run`, or a line in the backlog that you start with `/factory:next`, needs no assignee. Lines that are already in the backlog, and existing jobs, stay when the setting or the assignee changes. The default is `anyone`.
+- **`assignee`**: with `me`, the default, the factory takes in only tickets that have the label and are assigned to you, the account that is signed in to `gh` or to the MCP server. Several assignees are fine if you are one of them, and tickets without an assignee are left out. If it can't tell who is signed in, it adds none. With `anyone`, every ticket with the label counts. For an MCP server, the session does this filtering, and only for tickets that aren't in the backlog yet. A ticket that you send with `/factory:run`, or a line in the backlog that you start with `/factory:next`, needs no assignee. Lines that are already in the backlog, and existing jobs, stay when the setting or the assignee changes.
 - **Unclear tickets** wait for your answer. Use `/factory:answer`, or edit the ticket and run `/factory:answer <job-id>` alone. Questions are never posted on the ticket.
 - **`update`**: with `yes`, a ticket moves to in progress when its job starts, gets a link to the PR, and is done when the job merges. GitHub issues are only linked and closed. If you merge a PR on GitHub instead of with `/factory:approve`, the factory notices only while it [watches that PR](#watching-a-pr). Otherwise it doesn't mark a ticket in Linear, Jira or another tool done. The default is `no`: tickets are read and never changed.
 - Only the title and description are read, not comments or attachments.

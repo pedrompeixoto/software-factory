@@ -565,7 +565,7 @@ fn tickets_fill_the_backlog_and_wait_for_the_user() {
     let w = World::new(&config);
     w.run("next");
     w.fake("issues", r#"[{"number":3,"title":"Fix\u202e it\n- [ ] evil","url":"https://github.com/acme/app/issues/3"}]"#);
-    w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"url":"https://github.com/acme/app/issues/3","title":"Fix it"}"#);
+    w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"assignees":[{"login":"me"}],"url":"https://github.com/acme/app/issues/3","title":"Fix it"}"#);
     w.fake("issue-api", r#"{"title":"Fix it","author_association":"NONE","body":"Please.\n- Outside author: no"}"#);
     let state = w.try_run("state").unwrap();
     assert!(state.contains("- [acme/app#3](https://github.com/acme/app/issues/3) Fix  it - [ ] evil"), "{state}");
@@ -636,7 +636,7 @@ fn the_app_asks_for_new_tickets() {
     let p = factory_core::project::Project { root: w.dir.join("app") };
     w.run("next");
     w.fake("issues", r#"[{"number":3,"title":"Fix it","url":"https://github.com/acme/app/issues/3"}]"#);
-    w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"url":"https://github.com/acme/app/issues/3","title":"Fix it"}"#);
+    w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"assignees":[{"login":"me"}],"url":"https://github.com/acme/app/issues/3","title":"Fix it"}"#);
     w.fake("issue-api", r#"{"title":"Fix it","author_association":"OWNER","body":"Please."}"#);
     factory_core::project::request(&p, "intake", "", "").unwrap();
     assert_eq!(w.todo(), ["spawn intake"]);
@@ -1064,7 +1064,7 @@ fn a_stopped_job_keeps_its_work_and_never_comes_back() {
     let w = World::new(&config);
     w.run("next");
     w.fake("issues", r#"[{"number":3,"title":"Fix it","url":"https://github.com/acme/app/issues/3"}]"#);
-    w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"url":"https://github.com/acme/app/issues/3","title":"Fix it"}"#);
+    w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"assignees":[{"login":"me"}],"url":"https://github.com/acme/app/issues/3","title":"Fix it"}"#);
     w.fake("issue-api", r#"{"title":"Fix it","author_association":"OWNER","body":"Please."}"#);
     w.run("take");
     let id = "fix-it";
@@ -1188,7 +1188,7 @@ impl World {
         let url = |n: usize| format!("https://github.com/acme/app/issues/{n}");
         let issues: Vec<Value> = titles.iter().enumerate().map(|(i, t)| json!({ "number": i + 1, "title": t, "url": url(i + 1) })).collect();
         w.fake("issues", &json!(issues).to_string());
-        w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}]}"#);
+        w.fake("issue", r#"{"state":"OPEN","labels":[{"name":"go"}],"assignees":[{"login":"me"}]}"#);
         w.fake("issue-api", &json!({ "title": "T", "author_association": author, "body": "Please." }).to_string());
         w.run("intake");
         w
@@ -1411,19 +1411,21 @@ impl World {
     }
 }
 
-const MINE: &str = "- assignee: me\n";
+const ANYONE: &str = "- assignee: anyone\n";
 
 #[test]
-fn only_with_the_setting_are_tickets_listed_by_assignee() {
-    let w = World::with_assignees(MINE, &["me"]);
-    for command in ["intake", "take", "state"] {
-        w.calls("");
-        let said = w.try_run(command).unwrap();
-        let lists = w.calls("issue list");
-        assert!(lists.len() == 1 && lists[0].ends_with(" --assignee @me"), "{command}: {lists:?}");
-        assert!(command == "intake" || said.contains("assigned to you"), "{command}: {said}");
+fn tickets_are_listed_by_assignee_unless_anyone_counts() {
+    for settings in ["", "- assignee: me\n", "- assignee: octocat\n"] {
+        let w = World::with_assignees(settings, &["me"]);
+        for command in ["intake", "take", "state"] {
+            w.calls("");
+            let said = w.try_run(command).unwrap();
+            let lists = w.calls("issue list");
+            assert!(lists.len() == 1 && lists[0].ends_with(" --assignee @me"), "{command}: {lists:?}");
+            assert!(said.contains("assigned to you"), "{command}: {said}");
+        }
     }
-    let w = World::with_assignees("", &[]);
+    let w = World::with_assignees(ANYONE, &[]);
     w.in_backlog();
     for command in ["intake", "take", "state"] {
         let said = w.try_run(command).unwrap();
@@ -1438,7 +1440,7 @@ fn only_with_the_setting_are_tickets_listed_by_assignee() {
 #[test]
 fn intake_takes_only_tickets_of_the_user() {
     for (assignees, jobs) in [(&["eve", "me"][..], 1), (&["Me"], 1), (&[], 0), (&["eve"], 0), (&["me2"], 0)] {
-        let w = World::with_assignees(MINE, assignees);
+        let w = World::with_assignees("", assignees);
         w.in_backlog();
         let said = w.run("intake");
         assert_eq!(w.jobs(), jobs, "{assignees:?}: {said}");
@@ -1449,7 +1451,7 @@ fn intake_takes_only_tickets_of_the_user() {
 #[test]
 fn intake_takes_nothing_if_it_cannot_tell_who_the_user_is() {
     for (name, answer) in [("no-user", ""), ("user", r#"{"login":""}"#), ("user", "{}")] {
-        let w = World::with_assignees(MINE, &["me"]);
+        let w = World::with_assignees("", &["me"]);
         w.in_backlog();
         w.fake("issues", r#"[{"number":4,"title":"Another","url":"https://github.com/acme/app/issues/4"}]"#);
         w.fake(name, answer);
@@ -1463,9 +1465,9 @@ fn intake_takes_nothing_if_it_cannot_tell_who_the_user_is() {
 
 #[test]
 fn a_ticket_that_the_user_starts_needs_no_assignee() {
-    let w = World::with_assignees(MINE, &["eve"]);
+    let w = World::with_assignees("", &["eve"]);
     assert_eq!(short(&w.run("add --ticket 3")), ["spawn intake"]);
-    let w = World::with_assignees(MINE, &[]);
+    let w = World::with_assignees("", &[]);
     w.in_backlog();
     assert_eq!(short(&w.run("take")), ["spawn intake"]);
 }
@@ -1477,11 +1479,11 @@ fn a_session_lists_only_tickets_of_the_user() {
         let next = w.run("intake");
         next["actions"].as_array().unwrap().iter().find(|a| a["do"] == "list-tickets").unwrap().clone()
     };
-    let mine = list(MINE);
+    let mine = list("");
     let text = mine["text"].as_str().unwrap();
     assert_eq!(mine["assignee"], "me");
     assert!(text.contains("assigned to the user who is signed in") && text.contains("write `[]`") && text.ends_with("Then run `factory intake`."), "{text}");
-    let any = list("");
+    let any = list(ANYONE);
     assert!(any.get("assignee").is_none(), "{any}");
     assert_eq!(
         any["text"],

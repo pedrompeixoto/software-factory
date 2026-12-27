@@ -165,8 +165,8 @@ fn login(e: &Engine) -> Result<String> {
     fail(format!("Only tickets that are assigned to you count, but GitHub didn't say who is signed in, so none was taken in: {why}"))
 }
 
-/// Automatic intake: fills the backlog, and creates jobs for its new tickets that have the label and, with `assignee: me`,
-/// are assigned to the user.
+/// Automatic intake: fills the backlog, and creates jobs for its new tickets that have the label and, unless
+/// `assignee` is `anyone`, are assigned to the user.
 pub fn intake(e: &mut Engine) -> Result<()> {
     if e.config.get("source") == "none" {
         return fail("`## Tickets` in .claude/factory.md must name a tool first.");
@@ -198,6 +198,7 @@ pub fn intake(e: &mut Engine) -> Result<()> {
     e.tell(
         "",
         match new {
+            0 if e.config.only_mine() => "No new tickets. Only those that are assigned to you count, unless `assignee` is `anyone`.".into(),
             0 => "No new tickets.".into(),
             1 => "Took in 1 new ticket.".into(),
             _ => format!("Took in {new} new tickets."),
