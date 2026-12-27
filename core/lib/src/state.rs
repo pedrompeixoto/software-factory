@@ -71,8 +71,12 @@ pub fn print(p: &Project) -> String {
         let b = project::read_json(&p.job(id).join("base.json"), json!({})).unwrap_or(json!({}));
         if job["broken"] == true {
             let can: Vec<String> = all.iter().flat_map(|b| board::commands(b, job)).map(|c| format!("/factory:{c} {}", clean(id))).collect();
-            let can = if can.is_empty() { "Its revert is under way".into() } else { format!("The user can choose: {}", can.join(" or ")) };
-            merges.push(format!("- {}: broke it. {} {can}", clean(id), clean(text(job, "note"))));
+            let mut parts = vec![format!("- {}: broke it. {}", clean(id), clean(text(job, "note")))];
+            parts.extend(all.iter().find_map(|b| board::still_open(b, id)));
+            if !can.is_empty() {
+                parts.push(format!("The user can choose: {}", can.join(" or ")));
+            }
+            merges.push(parts.join(" "));
         } else if b["status"] == "following" {
             merges.push(format!("- {}: its merge is followed until {} (UTC)", clean(id), text(&b, "until")));
         }

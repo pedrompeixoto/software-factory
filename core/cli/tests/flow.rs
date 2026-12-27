@@ -2350,6 +2350,49 @@ fn a_fix_that_was_refused_needs_a_new_command() {
 }
 
 #[test]
+fn only_what_is_possible_is_offered() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    let fix = |id: &str| {
+        w.types("factory:fix", "change-a");
+        let say = says(&w.run("fix change-a"));
+        assert_eq!(w.job(id)["fixes"], "change-a");
+        say
+    };
+    let state = || w.try_run("state").unwrap();
+    assert!(fix("fix-main-after-7").contains("/factory:revert change-a is still there"));
+    assert!(state().contains("Still open: fix-main-after-7. The user can choose: /factory:revert change-a"), "{}", state());
+    w.reverts();
+    let say = says(&w.run("stop fix-main-after-7"));
+    assert!(say.contains("Still open: revert-7.") && !say.contains("/factory:"), "{say}");
+
+    // The revert is merged, and that didn't help.
+    w.approve_and_check("revert-7");
+    assert_eq!(w.stage("revert-7"), "merged");
+    let say = fix("fix-main-after-7-2");
+    assert!(!say.contains("/factory:revert"), "{say}");
+    assert!(state().contains("Still open: fix-main-after-7-2.") && !state().contains("The user can choose"), "{}", state());
+}
+
+#[test]
+fn a_fix_that_waits_says_that_the_base_branch_passes_again() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.types("factory:fix", "change-a");
+    w.run("fix change-a");
+    let id = "fix-main-after-7";
+    w.intake(id);
+    w.plan(id, "src/a.txt");
+    w.build(id, "fixed");
+    w.review(id, 1, ["PASS"; 3]);
+    w.decide(id, "ESCALATE");
+    let before = w.job(id)["note"].as_str().unwrap().to_string();
+    w.ci(&w.push("src/b.txt", "three"), &[ran("test", "SUCCESS")]);
+    w.run("watch");
+    assert_eq!(w.job(id)["note"], format!("main passes again, so this may not be needed any more. {before}"));
+}
+
+#[test]
 fn a_fix_can_be_given_up_for_a_revert() {
     let w = World::new(CONFIG);
     w.breaks();

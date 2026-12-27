@@ -342,6 +342,10 @@ fn recover(e: &mut Engine, id: &str, b: Value) -> Result<()> {
             if job["stage"] == "paused" {
                 e.edit(other, |run| run["paused"]["note"] = json!(note))?;
             }
+        } else if job["stage"] == "needs-human" {
+            let start = format!("{base} passes again, so this may not be needed any more.");
+            let old = text(job, "note").trim_start_matches(&start).trim_start(); // it is there already after a cut-off
+            e.project.change("set", other, "", &[("note", &one_line(&format!("{start} {old}"), ""))])?;
         }
     }
     e.tell(id, say);
@@ -443,7 +447,9 @@ pub fn fix(e: &mut Engine, id: &str, words: &str) -> Result<()> {
     e.project.save(&new, "request.md", &request)?;
     e.edit(&new, |run| *run = json!({ "step": null, "base": base }))?;
     e.project.change("add", &new, "", &[("title", &title), ("fixes", id)])?;
-    e.tell(&new, format!("{new} fixes what the merge of {id} broke. It is reviewed like any other job. /factory:revert {id} is still there if it takes too long."));
+    let revert = board::commands(&e.project.board()?, &e.job(id)?).contains(&"revert");
+    let revert = if revert { format!(" /factory:revert {id} is still there if it takes too long.") } else { String::new() };
+    e.tell(&new, format!("{new} fixes what the merge of {id} broke. It is reviewed like any other job.{revert}"));
     Ok(())
 }
 

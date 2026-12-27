@@ -1513,7 +1513,14 @@ impl Engine {
         let again = match other {
             Some((command, other)) => {
                 while project::take_proof(&self.project, command, other)? {} // a new one needs a new command
-                if self.is_broken(other) { format!("/factory:{command} {other} makes a new one.") } else { "The base branch passes again without it.".into() }
+                let board = self.project.board()?;
+                if !self.is_broken(other) {
+                    "The base branch passes again without it.".into()
+                } else if board::commands(&board, &self.job(other)?).contains(&command) {
+                    format!("/factory:{command} {other} makes a new one.")
+                } else {
+                    board::still_open(&board, other).unwrap_or_default()
+                }
             }
             None => "/factory:run starts the work again, as a new job.".into(),
         };

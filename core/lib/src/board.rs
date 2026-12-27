@@ -48,10 +48,16 @@ pub fn menders<'a>(board: &'a Value, id: &str) -> Vec<&'a Value> {
     jobs(board).iter().filter(|j| (j["fixes"] == id || j["revert"] == id) && !["merged", "stopped"].contains(&text(j, "stage"))).collect()
 }
 
-/// A job, the job that it fixes, the one which that fixes, and so on.
+/// Names the jobs under way that fix or undo another one, for the user.
+pub fn still_open(board: &Value, id: &str) -> Option<String> {
+    let ids: Vec<&str> = menders(board, id).into_iter().map(|j| text(j, "id")).collect();
+    (!ids.is_empty()).then(|| format!("Still open: {}.", ids.join(", ")))
+}
+
+/// A job, the job that it fixes or undoes, the one which that fixes or undoes, and so on.
 pub fn fixed_by(board: &Value, id: &str) -> Vec<String> {
     let mut all = vec![id.to_string()];
-    while let Some(next) = all.last().and_then(|id| job(board, id)).and_then(|j| j["fixes"].as_str()).filter(|n| !all.iter().any(|id| id == n)) {
+    while let Some(next) = all.last().and_then(|id| job(board, id)).and_then(|j| j["fixes"].as_str().or(j["revert"].as_str())).filter(|n| !all.iter().any(|id| id == n)) {
         all.push(next.to_string());
     }
     all
@@ -363,6 +369,9 @@ mod tests {
         change(&mut b, "set", "a", "", &[("fixes", "g")]).unwrap();
         assert_eq!(fixed_by(&b, "g"), ["g", "f", "a"], "a circle ends");
         change(&mut b, "set", "a", "", &[("fixes", "null")]).unwrap();
+        change(&mut b, "set", "f", "", &[("fixes", "null"), ("revert", "a")]).unwrap();
+        assert_eq!(fixed_by(&b, "g"), ["g", "f", "a"], "the fix of a revert");
+        change(&mut b, "set", "f", "", &[("fixes", "a"), ("revert", "null")]).unwrap();
         change(&mut b, "stop", "g", "stopped", &[]).unwrap();
         change(&mut b, "stop", "f", "merged", &[]).unwrap();
         assert!(needs_choice(&b, job(&b, "a").unwrap()));
