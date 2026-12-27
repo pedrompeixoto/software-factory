@@ -126,9 +126,7 @@ fn new_tickets(p: &Project, config: &Config, all: &Value) -> String {
         if !git::valid_repo(&repo) {
             return Err("`project` isn't a plain owner/repo.".to_string());
         }
-        let args =
-            ["issue", "list", "--repo", &repo, "--state", "open", "--label", label, "--search", "sort:created-asc", "--limit", "100", "--json", "number,title,url"];
-        Ok((github::json(&p.root, &args)?, repo))
+        Ok((github::json(&p.root, &tickets::list_args(config, &repo))?, repo))
     })();
     let (list, repo) = match found {
         Ok((Value::Array(list), repo)) => (list, repo),
@@ -144,7 +142,8 @@ fn new_tickets(p: &Project, config: &Config, all: &Value) -> String {
         .map(|(id, t)| format!("- [{id}]({}) {}", clean(text(t, "url")), clean(text(t, "title"))))
         .collect();
     let cut = if list.len() >= 100 { " Only the 100 oldest were looked at, so there may be more." } else { "" };
-    if new.is_empty() { format!("None. Looked in {repo} for the label `{label}`.{cut}\n") } else { format!("{}\n{cut}", new.join("\n")) }
+    let mine = if config.only_mine() { ", and only for tickets that are assigned to you" } else { "" };
+    if new.is_empty() { format!("None. Looked in {repo} for the label `{label}`{mine}.{cut}\n") } else { format!("{}\n{cut}", new.join("\n")) }
 }
 
 /// How many seconds a session that was woken for a request counts as connected, until it listens again.
