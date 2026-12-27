@@ -13,6 +13,7 @@ If it failed, say why and stop. If the settings are missing, say that `/factory:
 
 - the commands: `/factory:run <description or ticket>`, `/factory:next [n]`, `/factory:intake`, `/factory:answer <job-id> <answer>`, `/factory:approve <job-id>`, `/factory:rework <job-id> <feedback>`, `/factory:pause <job-id>`, `/factory:resume <job-id>`, `/factory:stop <job-id>`, `/factory:talk <job-id> [end]`, `/factory:watch <job-id or PR>`, `/factory:review <PR>`, `/factory:app`, `/factory:connect`, `/factory:init`
 - each unfinished job with its stage and ticket, and for `needs-human` its note and PR
+- each job whose note says that the user is talking with its agent: that note, that the job holds its slot and nothing runs until the talk ends, and that `/factory:talk <job-id> end` ends it
 - how many lines wait in the backlog, and how many tickets are new
 - which PRs are being watched and until when, and settings that were ignored
 - when automatic intake runs next, from CronList, or that it isn't scheduled in this session

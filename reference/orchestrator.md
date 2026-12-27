@@ -22,7 +22,7 @@ Do all of its actions, then report results as below. Each report prints the next
 | `unschedule` | Delete the schedule of that `prompt` with CronDelete. |
 | `listen` | Run `factory wait` with Bash in the background. It ends when the user asks for something in the app: then start it again, and run `factory next`. |
 | `stop-agent` | Stop the agent `to` with TaskStop. If it has ended already, go on. A stopped agent has no result: never run `factory done` for it, also if a message from it comes later. |
-| `interrupt` | Stop the agent `to` with TaskStop. If it has ended already, go on. Then send it the `prompt` with SendMessage, and try again if its stopped run hasn't exited yet. Show the user its answer. See "A talk" below. |
+| `interrupt` | Stop the agent `to` with TaskStop. If it has ended already, go on. Then send it the `prompt` with SendMessage, and try again if its stopped run hasn't exited yet. The stopped run has no result, also if its notice comes after `go-on`. Show the user its answer. See "A talk" below. |
 | `go-on` | Send the `prompt` to the agent `to` with SendMessage. |
 
 **When an agent finishes,** run `factory done <job> <step>`. The program reads the agent's file: the agent's message to you isn't the result. After `run`, add `pass` or `fail`, and for `fail` write the reason to `.factory/inbox/<job>.md` first.

@@ -73,7 +73,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 - **What you decide counts.** At the end, it is added to the job's `feedback.md`, which wins over the spec.
 - **During the talk, the agent is told to only read and answer.** That is an instruction and not a lock, but nothing it does counts as a result until you end the talk.
 - **Only you start and end a talk,** by typing the command, and only one can be open at a time.
-- **It works only in the session that started the agent.** If that session is gone, use `/factory:pause` and then `/factory:resume`.
+- **It works only in the session that started the agent.** If that session is gone, use `/factory:pause` and then `/factory:resume`. What was decided in the talk isn't noted then.
 - **The job keeps its slot** until you end the talk. There is no time limit.
 
 ## The app

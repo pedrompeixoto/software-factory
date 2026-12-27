@@ -1615,6 +1615,7 @@ fn only_the_user_starts_and_ends_a_talk() {
     assert!(w.try_run("talk change-a").unwrap_err().contains("no sign that the user"));
     assert!(w.talk("change-a end").unwrap_err().contains("no open talk"));
     assert_eq!(w.all_of("change-a"), before);
+    w.types("factory:talk", "change-a end"); // typed before the talk, so it doesn't end it
     w.talk("change-a").unwrap();
     let before = w.all_of("change-a");
     w.types("factory:talk", "change-a"); // this is no proof for the end

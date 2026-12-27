@@ -1213,11 +1213,10 @@ impl Engine {
             }
         }
         self.edit(id, |run| forget(&mut run["agents"], &gone))?;
-        if run["talk"].is_object() {
+        if self.talk_of(&self.job(id)?)?.is_some() {
             self.project.change("set", id, "", &[("note", "null")])?;
-            self.edit(id, forget_talk)?;
         }
-        Ok(())
+        self.edit(id, forget_talk)
     }
 
     // ---- Talks ---------------------------------------------------------------------------------
@@ -1256,7 +1255,10 @@ impl Engine {
         }
         let step = self.step(id, &job)?.unwrap_or_default();
         if !rules::can_talk(&step) {
-            return fail(format!("{id} is in {}. You can only talk with intake, the planner and the builder while they work.", text(&job, "stage")));
+            return fail(format!(
+                "{id} is in {}, but no agent that takes a talk is at work. You can only talk with intake, the planner and the builder.",
+                text(&job, "stage")
+            ));
         }
         for other in board::jobs(&self.project.board()?) {
             let Some(talk) = self.talk_of(other)? else { continue };
@@ -1271,7 +1273,8 @@ impl Engine {
         if agent["session"] != self.session.as_str() {
             return fail(format!("Another session started the {} of {id}, and only that session can talk with it.", who(&step)));
         }
-        // Words that an earlier command left must not count as decided in this talk.
+        // What an earlier command left must not end this talk, or count as decided in it.
+        while project::take_proof(&self.project, "talk", &format!("{id} end"))? {}
         self.project.take_inbox(&format!("{id}.md"));
         self.edit(id, |run| run["talk"] = json!({ "step": step, "agent": to, "session": self.session }))?;
         self.project.change("set", id, "", &[("note", &format!("You are talking with its {}.", who(&step)))])?;
@@ -1536,7 +1539,7 @@ fn who(step: &str) -> &'static str {
 
 fn other_session(id: &str) -> String {
     format!(
-        "Only the session that started it can end it, with /factory:talk {id} end. Or use /factory:pause {id} and then /factory:resume {id}, which run the step again with a new agent."
+        "Only the session that started it can end it, with /factory:talk {id} end. Or use /factory:pause {id} and then /factory:resume {id}, which run the step again with a new agent. What was decided in the talk isn't noted then."
     )
 }
 
