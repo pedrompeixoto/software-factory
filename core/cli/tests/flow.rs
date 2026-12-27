@@ -453,6 +453,48 @@ fn auto_merges_only_what_the_rules_allow() {
 }
 
 #[test]
+fn a_low_level_lets_only_the_approver_decide() {
+    let levels = "\n## Protected paths\n\n- src/**\n\n## Risk levels\n\n- src/a.txt: low\n- secret/**: high\n";
+    let auto = CONFIG.replace("merge: ask", "merge: auto") + levels;
+    let judged = |extra: &[&str], ticket: Option<&str>, decision: &str| {
+        let w = World::new(&auto);
+        w.add("Change a");
+        if let Some(author) = ticket {
+            w.write("jobs/change-a/ticket.md", &format!("# Change a\n\n- Outside author: {author}\n\n## Description\n\nDo it.\n"));
+        }
+        w.intake("change-a");
+        w.plan("change-a", "src/a.txt");
+        for file in extra {
+            w.commit(&w.worktree("change-a"), file, "1");
+        }
+        w.build("change-a", "two");
+        w.review("change-a", 1, ["PASS"; 3]);
+        w.decide("change-a", decision);
+        w
+    };
+    let waits = |w: &World| {
+        let job = w.job("change-a");
+        assert_eq!((&job["stage"], &job["reason"]), (&json!("needs-human"), &json!("pr")));
+        assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "one");
+        job["note"].as_str().unwrap().to_string()
+    };
+
+    for ticket in [None, Some("no")] {
+        let w = judged(&[], ticket, "APPROVE");
+        assert_eq!(w.todo(), ["run checks"]);
+        w.run("done change-a checks pass");
+        assert_eq!(w.stage("change-a"), "merged");
+        assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "two");
+    }
+
+    assert_eq!(waits(&judged(&["src/b.txt"], None, "APPROVE")), "Ready to merge. It changes high-risk paths: src/b.txt.");
+    let four = judged(&["secret/x", "src/b", "src/c", "src/d"], Some("yes"), "APPROVE");
+    assert_eq!(waits(&four), "Ready to merge. It changes high-risk paths: secret/x, src/b, src/c, and more.");
+    assert_eq!(waits(&judged(&[], None, "ESCALATE")), "it touches a lot.");
+    assert_eq!(waits(&judged(&[], Some("yes"), "APPROVE")), "Someone outside the project wrote the ticket.");
+}
+
+#[test]
 fn the_rules_are_checked_again_right_before_the_merge() {
     let w = World::new(&CONFIG.replace("merge: ask", "merge: auto"));
     w.add("Change a");
