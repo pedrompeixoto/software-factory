@@ -659,7 +659,7 @@ const agentSteps = (job) => [
 
 const pathsOf = (job) => [
   ['Comment', 'comment.md'], ['Pull request', 'pr.md'],
-  ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Steps', 'steps'], ['Build', 'build.md'],
+  ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Steps', 'steps'], ['Build', 'build.md'], ['Conflict', 'conflict.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
   ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Agents', 'agents.json'], ['Log', 'log.jsonl'],
 ]

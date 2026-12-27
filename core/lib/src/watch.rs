@@ -5,6 +5,7 @@
 
 use crate::board::text;
 use crate::engine::{Engine, files, one_line};
+use crate::git::NO_HOOKS;
 use crate::project;
 use crate::review::{self, MARK};
 use crate::rules::{self, Ci, Watch};
@@ -15,7 +16,6 @@ use std::path::PathBuf;
 
 const HOURS: i64 = 2;
 const NOTE: &str = "A watch is looking after this PR.";
-const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
 
 pub fn is_step(step: &str) -> bool {
     ["judge", "fix-setup", "fix", "fix-checks"].contains(&step)
@@ -999,19 +999,10 @@ fn drop_fix(e: &Engine, id: &str, w: &mut Value, p: &Place) -> Result<()> {
     if !p.dir.exists() {
         return Ok(());
     }
-    let merging = git::yes(&p.dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])?;
-    if merging || !git::clean(&p.dir)? {
-        p.git(e, &["add", "-A"])?;
-        p.git(e, &["commit", "-q", "--no-verify", "--no-gpg-sign", "--allow-empty", "-m", "Dropped watch fix"])?;
-    }
-    if git::head(&p.dir)? != p.tip(e)? {
-        let n = (1..1000).find(|n| git::yes(&p.dir, &["show-ref", "-q", "--verify", &format!("refs/heads/factory-dropped/{id}-{n}")]).is_ok_and(|there| !there));
-        let branch = format!("factory-dropped/{id}-{}", n.ok_or("Too many dropped fixes.")?);
-        p.git(e, &["branch", &branch, "HEAD"])?;
-        if let Some(list) = w["dropped"].as_array_mut() {
-            list.push(json!(branch));
-        }
-        p.git(e, &["reset", "-q", "--hard", &p.at])?;
+    if let Some(branch) = git::set_aside(&p.dir, id, &p.tip(e)?, "Dropped watch fix")?
+        && let Some(list) = w["dropped"].as_array_mut()
+    {
+        list.push(json!(branch));
     }
     Ok(())
 }
@@ -1032,6 +1023,8 @@ fn ready(e: &mut Engine, id: &str, w: &Value, pr: &Value, p: &Place, head: &str)
         ""
     } else if !approved {
         "The approver wanted you to look at it."
+    } else if e.project.run(id)?["conflict"]["approved"] == true {
+        "Its conflicts were resolved after you approved it."
     } else if e.outside(id) {
         "Someone outside the project wrote the ticket."
     } else if !["", "APPROVED"].contains(&text(pr, "reviewDecision")) {
