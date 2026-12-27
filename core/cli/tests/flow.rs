@@ -1490,3 +1490,546 @@ fn a_session_lists_only_tickets_of_the_user() {
         "List the open tickets that nobody has started and that have this label, most urgent first, then oldest first. Write them to the file as JSON: [{\"id\", \"url\", \"title\"}]. Then run `factory intake`."
     );
 }
+
+// ---- The base branch after a merge ---------------------------------------------------------------
+
+/// A check of a commit, from GitHub Actions. An empty conclusion means that it still runs.
+fn ran(name: &str, conclusion: &str) -> Value {
+    json!({ "__typename": "CheckRun", "name": name, "status": if conclusion.is_empty() { "IN_PROGRESS" } else { "COMPLETED" },
+        "conclusion": if conclusion.is_empty() { Value::Null } else { json!(conclusion) },
+        "detailsUrl": format!("https://github.com/acme/app/actions/runs/1/job/{}", name.len()), "startedAt": "2026-01-01T10:00:00Z",
+        "checkSuite": { "workflowRun": { "event": "push", "workflow": { "name": "CI" } } } })
+}
+
+fn told(next: &Value) -> String {
+    let all = next["actions"].as_array().unwrap().iter().filter(|a| a["do"] == "tell").map(|a| a["text"].as_str().unwrap());
+    all.collect::<Vec<_>>().join("\n")
+}
+
+fn kinds<'a>(next: &'a Value, kind: &str) -> Vec<&'a Value> {
+    next["actions"].as_array().unwrap().iter().filter(|a| a["do"] == kind).collect()
+}
+
+const CAUSED: &str = r#"{"base:CI/test":{"decision":"caused"}}"#;
+const FLAKY: &str = r#"{"base:CI/test":{"decision":"flaky"}}"#;
+
+impl World {
+    /// Takes a job up to its approval, and reports its checks. The last answer is the one of the merge.
+    fn approve(&self, id: &str) -> Value {
+        self.types("factory:approve", id);
+        assert!(short(&self.run(&format!("approve {id}"))).contains(&"run checks".into()));
+        self.run(&format!("done {id} checks pass"))
+    }
+
+    /// Like `until_pr`, with other words in the file.
+    fn until_pr_with(&self, id: &str, title: &str, file: &str, words: &str) {
+        self.add(title);
+        self.intake(id);
+        self.plan(id, file);
+        self.commit(&self.worktree(id), file, words);
+        self.write(&format!("jobs/{id}/build.md"), "Done.\n");
+        self.write(&format!("jobs/{id}/pull-request.md"), &format!("# {title}\n\nText.\n"));
+        self.run(&format!("done {id} build"));
+        self.review(id, 1, ["PASS"; 3]);
+        self.decide(id, "ESCALATE");
+    }
+
+    /// Merges a new job that changes `file`, and returns its commit on the base branch.
+    fn merge_job(&self, id: &str, title: &str, file: &str, words: &str) -> String {
+        self.until_pr_with(id, title, file, words);
+        self.approve(id);
+        assert_eq!(self.stage(id), "merged");
+        self.tip()
+    }
+
+    fn tip(&self) -> String {
+        self.sh("git -C fake/repo.git rev-parse main")
+    }
+
+    /// What a person pushes to the base branch.
+    fn push(&self, file: &str, words: &str) -> String {
+        self.sh(&format!(
+            "rm -rf other && git clone -q fake/repo.git other && cd other && echo {words} > {file} && git add -A && git commit -qm mine && git push -q origin main"
+        ));
+        self.tip()
+    }
+
+    fn ci(&self, commit: &str, checks: &[Value]) {
+        self.fake(&format!("ci-{commit}"), &json!(checks).to_string());
+    }
+
+    fn base(&self, id: &str) -> Value {
+        serde_json::from_str(&fs::read_to_string(self.file(&format!("jobs/{id}/base.json"))).unwrap()).unwrap()
+    }
+
+    fn change_base(&self, id: &str, change: impl FnOnce(&mut Value)) {
+        let mut base = self.base(id);
+        change(&mut base);
+        self.write(&format!("jobs/{id}/base.json"), &base.to_string());
+    }
+
+    fn time_is_up(&self, id: &str) {
+        self.change_base(id, |b| b["until"] = json!("2026-01-01T00:00:00Z"));
+    }
+
+    /// Merges `change-a`, which breaks the check `CI/test`, and has the session say so. Returns the commit.
+    fn breaks(&self) -> String {
+        self.ci(&self.tip(), &[ran("test", "SUCCESS")]);
+        let commit = self.merge_job("change-a", "Change a", "src/a.txt", "two");
+        self.ci(&commit, &[ran("test", "FAILURE"), ran("lint", "SUCCESS")]);
+        assert!(short(&self.run("watch")).contains(&"judge judge-base".into()));
+        self.write("jobs/change-a/base/answers.json", CAUSED);
+        let next = self.run("done change-a judge-base");
+        assert!(told(&next).contains("/factory:revert change-a"), "{next}");
+        commit
+    }
+
+    /// Asks for the revert of `change-a`, as the user.
+    fn reverts(&self) -> Value {
+        self.types("factory:revert", "change-a");
+        self.run("revert change-a")
+    }
+
+    fn is_broken(&self, id: &str) -> bool {
+        self.job(id)["broken"] == true
+    }
+}
+
+#[test]
+fn a_merge_that_passes_ci_is_silent() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    let next = w.approve("change-a");
+    assert_eq!(kinds(&next, "schedule").iter().map(|a| (&a["prompt"], &a["quiet"])).collect::<Vec<_>>(), [(&json!("/factory:watch"), &json!(true))]);
+    assert_eq!(short(&next), ["idle"]);
+    assert!(w.try_run("state").unwrap().contains("- change-a: its merge is followed until "));
+    let commit = w.tip();
+    w.ci(&commit, &[ran("test", "")]);
+    let next = w.run("watch");
+    assert_eq!((told(&next), short(&next)), (String::new(), vec!["idle".into()]));
+    assert_eq!(w.base("change-a")["status"], "following");
+    // A nightly run on the same commit says nothing about the merge.
+    let mut nightly = ran("nightly", "FAILURE");
+    nightly["checkSuite"]["workflowRun"]["event"] = json!("schedule");
+    w.ci(&commit, &[ran("test", "SUCCESS"), ran("docs", "SKIPPED"), nightly]);
+    let next = w.run("watch");
+    assert_eq!(told(&next), "");
+    assert_eq!(kinds(&next, "unschedule").len(), 1);
+    assert_eq!((&w.base("change-a")["status"], w.is_broken("change-a")), (&json!("ended"), false));
+    assert!(told(&w.run("watch")).contains("No PR is being watched"));
+}
+
+#[test]
+fn a_merge_without_ci_is_silent() {
+    let w = World::new(CONFIG);
+    w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    assert_eq!(told(&w.run("watch")), "");
+    assert_eq!(told(&w.run("watch")), "");
+    assert_eq!(w.base("change-a")["status"], "following", "the checks may still come");
+    w.change_base("change-a", |b| b["no_checks"] = json!(b["no_checks"].as_i64().unwrap() - 120));
+    let next = w.run("watch");
+    assert_eq!((told(&next), kinds(&next, "unschedule").len()), (String::new(), 1));
+    assert_eq!(w.base("change-a")["status"], "ended");
+}
+
+#[test]
+fn a_merge_that_breaks_the_base_branch_is_told() {
+    let w = World::new(CONFIG);
+    w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+    let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    // The failure is on the second page.
+    w.ci(&commit, &[ran("lint", "SUCCESS")]);
+    w.ci(&format!("{commit}.2"), &[ran("test", "FAILURE")]);
+    let next = w.run("watch");
+    assert_eq!(short(&next), ["judge judge-base"]);
+    let read = kinds(&next, "judge")[0]["read"].as_str().unwrap().to_string();
+    let judge: Value = serde_json::from_str(&fs::read_to_string(&read).unwrap()).unwrap();
+    assert_eq!((&judge["items"][0]["key"], &judge["items"][0]["decisions"]), (&json!("base:CI/test"), &json!(["caused", "flaky"])));
+    assert!(fs::read_to_string(judge["items"][0]["log"].as_str().unwrap()).unwrap().contains("1 != 2"));
+    assert!(w.try_run("done change-a judge-base").unwrap_err().contains("no valid decision"));
+    assert_eq!(w.todo(), ["judge judge-base"], "asking again gives the same");
+    w.write("jobs/change-a/base/answers.json", CAUSED);
+    let next = w.run("done change-a judge-base");
+    let (say, link) = (told(&next), "https://github.com/acme/app/actions/runs/1/job/4");
+    assert!(say.contains("Change a seems to have broken main. CI / test fails on main") && say.contains(link) && say.contains("/factory:revert change-a"), "{say}");
+    assert!(say.lines().count() <= 2, "{say}");
+    let job = w.job("change-a");
+    assert_eq!((&job["stage"], &job["broken"], &job["note"]), (&json!("merged"), &json!(true), &json!(format!("CI / test fails on main: {link}"))));
+    assert!(w.try_run("state").unwrap().contains("- change-a: broke it. CI / test fails on main"));
+    assert!(w.try_run("rework change-a").unwrap_err().contains("It takes: revert."));
+    assert!(!w.dir.join("fake/rerun").exists());
+
+    // It is told once, and the schedule goes on until the branch passes again.
+    let next = w.run("watch");
+    assert_eq!((told(&next), kinds(&next, "unschedule").len()), (String::new(), 0));
+    w.ci(&w.push("src/b.txt", "fix"), &[ran("test", "SUCCESS")]);
+    let next = w.run("watch");
+    assert!(told(&next).contains("main passes again"), "{next}");
+    assert_eq!(kinds(&next, "unschedule").len(), 1);
+    let job = w.job("change-a");
+    assert_eq!((&job["broken"], &job["note"], &w.base("change-a")["status"]), (&json!(false), &Value::Null, &json!("ended")));
+}
+
+#[test]
+fn a_check_that_failed_before_the_merge_is_not_blamed() {
+    let w = World::new(CONFIG);
+    w.ci(&w.tip(), &[ran("test", "FAILURE")]);
+    w.push("src/b.txt", "docs"); // this commit has no checks, so the one before counts
+    let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.ci(&commit, &[ran("test", "FAILURE")]);
+    let next = w.run("watch");
+    assert_eq!((told(&next), short(&next)), (String::new(), vec!["idle".into()]));
+    assert_eq!((w.is_broken("change-a"), &w.base("change-a")["status"]), (false, &json!("ended")));
+}
+
+#[test]
+fn ci_that_never_finishes_is_told_once() {
+    let w = World::new(CONFIG);
+    w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+    let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.ci(&commit, &[ran("test", "")]);
+    assert_eq!(told(&w.run("watch")), "");
+    w.time_is_up("change-a");
+    let next = w.run("watch");
+    assert!(told(&next).contains("CI on main didn't finish within 2 hours") && told(&next).lines().count() == 1, "{next}");
+    assert_eq!((w.is_broken("change-a"), kinds(&next, "unschedule").len()), (false, 1));
+}
+
+#[test]
+fn a_failure_that_no_session_saw_in_time_still_counts() {
+    let w = World::new(CONFIG);
+    w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+    let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.ci(&commit, &[ran("test", "FAILURE"), ran("slow", "")]);
+    assert_eq!(short(&w.run("watch")), ["idle"], "one check still runs");
+    w.time_is_up("change-a");
+    assert_eq!(short(&w.run("watch")), ["judge judge-base"]);
+    w.write("jobs/change-a/base/answers.json", CAUSED);
+    w.run("done change-a judge-base");
+    assert!(w.is_broken("change-a"));
+}
+
+#[test]
+fn a_flaky_check_runs_again_once() {
+    for passes in [true, false] {
+        let w = World::new(CONFIG);
+        w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+        let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+        w.ci(&commit, &[ran("test", "FAILURE")]);
+        w.run("watch");
+        w.write("jobs/change-a/base/answers.json", FLAKY);
+        assert_eq!(told(&w.run("done change-a judge-base")), "");
+        assert_eq!(told(&w.run("watch")), "", "GitHub still shows the old result");
+        assert_eq!(w.base("change-a")["status"], "following");
+        w.ci(&commit, &[ran("test", "")]);
+        assert_eq!(told(&w.run("watch")), "");
+        w.change_base("change-a", |b| b["checks"]["CI/test"]["at"] = json!(1));
+        w.ci(&commit, &[ran("test", if passes { "SUCCESS" } else { "FAILURE" })]);
+        let next = w.run("watch");
+        assert_eq!(short(&next), ["idle"], "nobody judges it again");
+        assert_eq!((told(&next).is_empty(), w.is_broken("change-a")), (passes, !passes), "{next}");
+        assert_eq!(w.sh("cat fake/rerun"), "1", "one rerun");
+    }
+}
+
+#[test]
+fn a_check_of_another_service_is_blamed_without_a_rerun() {
+    let w = World::new(CONFIG);
+    let status = |state: &str| json!({ "__typename": "StatusContext", "context": "deploy", "state": state, "targetUrl": "https://deploy.example.com/7", "createdAt": "2026-01-01T10:00:00Z" });
+    w.ci(&w.tip(), &[status("SUCCESS")]);
+    let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.ci(&commit, &[status("FAILURE")]);
+    let next = w.run("watch");
+    assert_eq!(short(&next), ["idle"]);
+    assert!(told(&next).contains("deploy fails on main: https://deploy.example.com/7"), "{next}");
+    assert!(w.is_broken("change-a") && !w.dir.join("fake/rerun").exists());
+
+    // The same without a log that can be read.
+    let w = World::new(CONFIG);
+    w.fake("log", "");
+    let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.ci(&commit, &[ran("test", "FAILURE")]); // the check is new, so nothing before the merge has it
+    assert_eq!(short(&w.run("watch")), ["idle"]);
+    assert!(w.is_broken("change-a") && !w.dir.join("fake/rerun").exists());
+}
+
+#[test]
+fn a_canceled_run_blames_nobody() {
+    let w = World::new(CONFIG);
+    w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+    let a = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.ci(&a, &[ran("test", "CANCELLED")]);
+    assert_eq!(told(&w.run("watch")), "");
+    assert_eq!(w.base("change-a")["status"], "ended");
+
+    let b = w.merge_job("change-b", "Change b", "src/a.txt", "three");
+    w.ci(&b, &[ran("test", "FAILURE")]);
+    let next = w.run("watch");
+    let say = told(&next);
+    assert!(say.contains("unclear which merge did it") && say.contains("actions/runs/1/job/4") && say.lines().count() == 1, "{say}");
+    assert!(!w.is_broken("change-a") && !w.is_broken("change-b") && !say.contains("revert"));
+    assert_eq!(w.base("change-b")["status"], "ended");
+}
+
+#[test]
+fn only_the_merge_that_broke_it_is_blamed() {
+    let w = World::new(CONFIG);
+    w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+    let a = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    let b = w.merge_job("change-b", "Change b", "src/a.txt", "three");
+    w.ci(&a, &[ran("test", "")]);
+    w.ci(&b, &[ran("test", "FAILURE")]);
+    assert_eq!(short(&w.run("watch")), ["idle"], "the commit before is still being checked");
+    w.ci(&a, &[ran("test", "FAILURE")]);
+    let next = w.run("watch");
+    assert_eq!(kinds(&next, "judge").iter().map(|j| &j["job"]).collect::<Vec<_>>(), ["change-a"]);
+    w.write("jobs/change-a/base/answers.json", CAUSED);
+    w.run("done change-a judge-base");
+    assert!(w.is_broken("change-a") && !w.is_broken("change-b"));
+    assert_eq!(w.base("change-b")["status"], "ended");
+}
+
+#[test]
+fn a_new_session_picks_up_a_followed_merge() {
+    let mut w = World::new(CONFIG);
+    let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.session = "s2".into();
+    let next = w.run("next");
+    assert_eq!(kinds(&next, "schedule")[0]["quiet"], true);
+    w.ci(&commit, &[ran("test", "FAILURE")]);
+    w.run("watch");
+    w.session = "s3".into();
+    assert_eq!(w.todo(), ["judge judge-base"]);
+
+    // GitHub being out of reach is never no news.
+    w.write("jobs/change-a/base/answers.json", CAUSED);
+    w.fake("down", "");
+    let next = w.run("done change-a judge-base");
+    assert!(told(&next).contains("couldn't be checked") && !w.is_broken("change-a"), "{next}");
+    fs::remove_file(w.dir.join("fake/down")).unwrap();
+    w.run("watch");
+    assert!(w.is_broken("change-a"));
+}
+
+#[test]
+fn a_real_watch_is_told_after_a_quiet_schedule() {
+    let w = World::new(CONFIG);
+    w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.until_pr_with("change-b", "Change b", "src/a.txt", "three");
+    w.fake("checks", &check("pending"));
+    let next = w.run("watch change-b");
+    let schedules = kinds(&next, "schedule");
+    assert_eq!((schedules.len(), &schedules[0]["quiet"]), (1, &Value::Null), "{next}");
+    assert!(kinds(&w.run("watch"), "schedule").is_empty());
+}
+
+#[test]
+fn a_merge_that_was_cut_off_is_followed_once() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    w.types("factory:approve", "change-a");
+    w.run("approve change-a");
+    let head = w.sh("git -C fake/repo.git rev-parse factory/change-a");
+    w.sh(&format!("gh pr merge 7 --squash --match-head-commit {head}"));
+    let mut run = w.progress("change-a");
+    run["step"] = json!("merge");
+    run["merging"] = json!(head);
+    w.write("jobs/change-a/run.json", &run.to_string());
+    w.todo();
+    assert_eq!((w.stage("change-a"), &w.base("change-a")["status"]), ("merged".into(), &json!("following")));
+    w.change_base("change-a", |b| b["status"] = json!("ended"));
+    w.run("next");
+    assert_eq!(w.base("change-a")["status"], "ended");
+}
+
+#[test]
+fn a_merge_by_a_person_is_not_followed() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    let merge = |n: u32, id: &str| w.sh(&format!("gh pr merge {n} --squash --match-head-commit $(git -C fake/repo.git rev-parse factory/{id})"));
+    // GitHub refuses the factory's merge, and then a person merges it.
+    w.fake("refuse", "");
+    w.approve("change-a");
+    assert_eq!(w.stage("change-a"), "needs-human");
+    fs::remove_file(w.dir.join("fake/refuse")).unwrap();
+    merge(7, "change-a");
+    w.types("factory:approve", "change-a");
+    w.run("approve change-a");
+    assert_eq!(w.stage("change-a"), "merged");
+    assert!(!w.file("jobs/change-a/base.json").exists());
+
+    // A watch notices it.
+    w.until_pr_with("change-b", "Change b", "src/a.txt", "three");
+    w.fake("checks", &check("pending"));
+    w.run("watch change-b");
+    merge(8, "change-b");
+    w.run("watch");
+    assert_eq!(w.stage("change-b"), "merged");
+    assert!(!w.file("jobs/change-b/base.json").exists());
+}
+
+#[test]
+fn ready_tickets_wait_until_the_base_branch_passes() {
+    let w = World::with_tickets("- next: auto", "OWNER", &["Job a", "Job b"]);
+    w.breaks();
+    assert!(told(&w.is_ready("job-a")).contains("It waits because a merge broke main"));
+    w.is_ready("job-b");
+    assert_eq!(w.stages(&["job-a", "job-b"]), ["ready", "ready"]);
+    // The user can still start one.
+    w.run("take");
+    assert_eq!(w.stages(&["job-a", "job-b"]), ["planning", "ready"]);
+    w.plan("job-a", "src/c.txt");
+    assert_eq!(w.stages(&["job-a", "job-b"]), ["building", "ready"], "jobs under way go on");
+    w.time_is_up("change-a");
+    let tip = w.push("src/b.txt", "fix");
+    w.ci(&tip, &[ran("test", "")]);
+    w.run("watch");
+    assert_eq!(w.stage("job-b"), "ready");
+    w.ci(&tip, &[ran("test", "SUCCESS")]);
+    let next = w.run("watch");
+    assert!(told(&next).contains("main passes again") && told(&next).contains("job-b started by itself."), "{next}");
+    assert_eq!(w.stage("job-b"), "planning");
+}
+
+#[test]
+fn a_break_that_someone_cleared_by_hand_stays_cleared() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.try_run("board set change-a broken=false").unwrap();
+    assert_eq!(told(&w.run("watch")), "");
+    assert_eq!((w.is_broken("change-a"), &w.base("change-a")["status"]), (false, &json!("ended")));
+}
+
+#[test]
+fn a_revert_needs_proof_and_an_approval() {
+    let w = World::new(&CONFIG.replace("merge: ask", "merge: auto\n- watch: auto"));
+    assert!(w.try_run("revert change-a").unwrap_err().contains("No job has the id"));
+    w.breaks();
+    assert!(w.try_run("revert change-a").unwrap_err().contains("no sign that the user wants to undo change-a"));
+    w.types("factory:approve", "change-a");
+    assert!(w.try_run("revert change-a").is_err(), "an approval is no proof for a revert");
+    let next = w.reverts();
+    let (say, id) = (told(&next), "revert-7");
+    assert!(say.contains("https://github.com/acme/app/pull/8") && say.contains("/factory:approve revert-7"), "{say}");
+    let job = w.job(id);
+    assert_eq!((&job["stage"], &job["reason"], &job["revert"], &job["watch"]), (&json!("needs-human"), &json!("pr"), &json!("change-a"), &Value::Null));
+    assert_eq!(w.sh("cat fake/title-8"), "Revert #7");
+    let body = w.sh("cat fake/body-8");
+    assert!(body.contains("undoes #7") && body.contains("`CI / test fails on main`") && body.contains("actions/runs/1/job/4"), "{body}");
+    assert!(!body.contains("Change a") && !body.contains("change-a"), "{body}");
+    assert!(w.try_run("revert change-a").is_err(), "it is undone already");
+
+    // Nothing merges it, and nothing may add to it.
+    assert_eq!(w.todo(), ["idle"]);
+    assert_eq!(short(&w.run("watch")), ["idle"]);
+    assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "two");
+    assert!(w.try_run("approve revert-7").unwrap_err().contains("no sign that the user approved"));
+    w.write("inbox/revert-7.md", "More.");
+    assert!(w.try_run("rework revert-7").is_err());
+    assert!(w.try_run("watch revert-7").unwrap_err().contains("is a revert"));
+    assert!(w.try_run("watch 8").unwrap_err().contains("is a revert"));
+    w.run("pause revert-7");
+    w.run("resume revert-7");
+    assert_eq!((w.stage(id), &w.job(id)["reason"]), ("needs-human".into(), &json!("pr")));
+
+    // The base branch moves on, and is merged in.
+    w.push("src/b.txt", "more");
+    w.types("factory:approve", id);
+    assert_eq!(short(&w.run("approve revert-7")), ["run checks"]);
+    w.write("inbox/revert-7.md", "It broke.");
+    let next = w.run("done revert-7 checks fail");
+    let say = told(&next);
+    assert!(say.contains("It broke.") && !say.contains("rework") && !say.contains("/factory:watch"), "{say}");
+    w.approve(id);
+    assert_eq!(w.stage(id), "merged");
+    assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt main:src/b.txt"), "one\nmore");
+    assert_eq!(w.base(id)["status"], "following", "a revert is followed too");
+    w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+    let say = told(&w.run("watch"));
+    assert_eq!(say, "main passes again, after the merge of change-a broke it.");
+}
+
+#[test]
+fn a_revert_with_conflicts_leaves_nothing() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.push("src/a.txt", "three");
+    let look =
+        || (w.sh("cd app && git worktree list && git branch --list 'factory/*' && ls .factory/jobs && ls ../fake"), fs::read_to_string(w.file("board.json")).unwrap());
+    let before = look();
+    w.types("factory:revert", "change-a");
+    let why = w.try_run("revert change-a").unwrap_err();
+    assert!(why.contains("conflicts") && why.contains("no PR was opened"), "{why}");
+    assert_eq!(look(), before);
+    assert_eq!(w.sh("git -C fake/repo.git branch --list 'factory/*'"), "");
+    // Someone undid it by hand.
+    w.push("src/a.txt", "one");
+    w.types("factory:revert", "change-a");
+    let why = w.try_run("revert change-a").unwrap_err();
+    assert!(why.contains("nothing left to undo"), "{why}");
+    assert_eq!(look(), before);
+}
+
+#[test]
+fn a_revert_with_another_commit_is_not_merged() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.reverts();
+    w.sh("rm -rf other && git clone -q -b factory/revert-7 fake/repo.git other && cd other && echo mine > src/mine.txt && git add -A && git commit -qm mine && git push -q origin factory/revert-7");
+    let next = w.approve("revert-7");
+    assert!(told(&next).contains("other changes than the revert") && told(&next).contains("merge it on GitHub"), "{next}");
+    assert_eq!((w.stage("revert-7"), w.sh("git -C fake/repo.git show main:src/a.txt")), ("needs-human".into(), "two".into()));
+    // The user merges it there, and the factory notices.
+    w.sh("gh pr merge 8 --squash --match-head-commit $(git -C fake/repo.git rev-parse factory/revert-7)");
+    w.run("watch");
+    assert_eq!(w.stage("revert-7"), "merged");
+    assert!(!w.file("jobs/revert-7/base.json").exists());
+}
+
+#[test]
+fn a_merge_cannot_hide_a_change_in_a_revert() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.reverts();
+    w.push("src/b.txt", "more");
+    let script = "rm -rf other && git clone -q -b factory/revert-7 fake/repo.git other && cd other && git merge -q --no-commit --no-ff origin/main && echo mine > src/b.txt && git add -A && git commit -qm merge && git push -q origin factory/revert-7";
+    w.sh(script);
+    assert!(told(&w.approve("revert-7")).contains("other changes than the revert"));
+    assert_eq!(w.stage("revert-7"), "needs-human");
+}
+
+#[test]
+fn a_stopped_revert_can_be_asked_for_again() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.fake("no-pr", "");
+    let next = w.reverts();
+    assert!(told(&next).contains("couldn't be opened") && told(&next).contains("/factory:approve revert-7 tries again"), "{next}");
+    assert_eq!(w.stage("revert-7"), "needs-human");
+    fs::remove_file(w.dir.join("fake/no-pr")).unwrap();
+    // A conflict with the base branch ends it, since a fix would be more than a revert.
+    w.push("src/a.txt", "three");
+    w.types("factory:approve", "revert-7");
+    let say = told(&w.run("approve revert-7"));
+    assert!(say.contains("conflicts with main. Stop it, and then use /factory:revert change-a again.") && !say.contains("rework"), "{say}");
+    assert!(told(&w.run("stop revert-7")).contains("/factory:revert change-a makes a new one"));
+    w.sh("cd other && git revert --no-edit HEAD && git push -q origin main");
+    let next = w.reverts();
+    assert!(told(&next).contains("/factory:approve revert-7-2"), "{next}");
+    w.approve("revert-7-2");
+    assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "one");
+}
+
+#[test]
+fn a_board_without_the_new_fields_still_works() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    let mut board: Value = serde_json::from_str(&fs::read_to_string(w.file("board.json")).unwrap()).unwrap();
+    for job in board["jobs"].as_array_mut().unwrap() {
+        job.as_object_mut().unwrap().retain(|key, _| key != "broken" && key != "revert");
+    }
+    w.write("board.json", &board.to_string());
+    assert_eq!(w.todo(), ["idle"]);
+    w.approve("change-a");
+    assert_eq!(w.stage("change-a"), "merged");
+}

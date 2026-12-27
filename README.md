@@ -47,6 +47,7 @@ The first command downloads the factory's program from this repo's releases to `
 | `/factory:pause <job-id>` | Stops a job's agents now, and keeps its work so far |
 | `/factory:resume <job-id>` | Goes on with a paused job from where it was |
 | `/factory:stop <job-id>` | Ends a job for good, and deletes nothing |
+| `/factory:revert <job-id>` | Opens a PR that undoes a merge which [broke your base branch](#after-a-merge) |
 | `/factory:watch <job-id or PR>` | Looks after an open PR until it is ready: a job's, or one that the factory didn't open, `#12` or its link. Add `stop` to end it |
 | `/factory:review <PR>` | Reviews an open PR that the factory didn't open, `#12` or its link, and posts the result on it |
 | `/factory:app` | Opens the desktop app, and downloads it the first time |
@@ -67,7 +68,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 `/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
 
-- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Watch and Review do the same as the commands. New job, Start next, Get tickets and Review / watch PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. Start next asks how many jobs to start. Review / watch PR lists the repo's open PRs that the factory didn't open, so that you can choose one. A click counts as your approval, as typing the command does.
+- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Revert, Watch and Review do the same as the commands. New job, Start next, Get tickets and Review / watch PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. Start next asks how many jobs to start. Review / watch PR lists the repo's open PRs that the factory didn't open, so that you can choose one. A click counts as your approval, as typing the command does.
 - **Auto start** is a switch at the top. It shows if [ready tickets start by themselves](#starting-tickets-automatically) in this project, and turns that on or off.
 - **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it. A busy session takes a request after its current step. If it hasn't come back after 10 minutes, the app says that no session is connected.
@@ -75,13 +76,16 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 - **Which model works on a job:** the job's card shows the Claude model and the effort of the agent that works on it now, such as "Opus 5.6 · high effort". That is what the agent really runs with, also if you set nothing. A review can show more than one. Nothing shows until the model is known, which is after the agent's first reply.
 - **Settings** and the Auto start switch change `.claude/factory.md` in your main checkout. Commit the file afterwards.
 - **A job's details** show its files, and under Agents the agent and the Claude model of each step. The model comes from Claude Code's own transcripts on this computer. If it can't be read there, only the agent shows.
-- **It notifies you when a job needs you,** in any project on its list. This works only while the app is open, also when it is minimized. macOS asks for your permission first. To turn it off, use the notification settings of your system.
+- **A job that broke your base branch** stays at the top of "Done" until that branch passes again, with the check that failed and a Revert button. See [After a merge](#after-a-merge).
+- **It notifies you when a job needs you or broke your base branch,** in any project on its list. This works only while the app is open, also when it is minimized. macOS asks for your permission first. To turn it off, use the notification settings of your system.
 - **It opens no port, and loads nothing from the network,** with one exception: when you open the Review / watch PR dialog, it asks GitHub for the repo's open PRs, through your own `gh`. Links open in your browser.
 - **It is optional.** Every command works without it. On Linux it needs WebKitGTK, such as `sudo apt install libwebkit2gtk-4.1-0`.
 
 ## What stops a merge
 
 The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, and no protected path changed. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
+
+There is one exception: a [revert](#undoing-a-merge) that you asked for. No reviewer or approver looks at it, so it needs no passes. It never merges without your approval, also with `merge: auto`. With it, it merges only if its branch has nothing but the revert that the program made and clean merges of your base branch, and all other rules hold: your base branch is merged in, and the checks passed for exactly the commit that is the PR's head.
 
 List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github/**` are always protected:
 
@@ -92,7 +96,7 @@ List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github
 - src/payments/**
 ```
 
-- **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command.
+- **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command. The same goes for `/factory:revert`.
 - **Hooks also run in your other projects,** where they do nothing. In a project with a factory, they stop changes to the factory's own files, force-pushes to its branches, and `gh pr merge` for its PRs.
 - **This isn't a wall.** Agents run commands as you, so one that is out to get around the program could. For a real wall, turn on [branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) for your base branch.
 
@@ -153,6 +157,7 @@ By default, a ticket that is ready waits until you start it. Turn on Auto start 
 - **`parallel` is the limit** of jobs at once. Jobs that are already queued, such as your own, go first. Then it takes the tickets in the order of the backlog.
 - **It doesn't start** lines that you wrote by hand without a ticket, or tickets of outside authors. Start those yourself, with `/factory:next` or in the app.
 - **A job that waits for you frees its slot,** so the next ticket starts, and several PRs can wait for you at once. A fix for a [watched PR](#watching-a-pr) needs a slot too, so it can take longer.
+- **It waits while your base branch is broken** by a merge of the factory, and goes on by itself once that branch passes again. See [After a merge](#after-a-merge). You can still start a ticket yourself.
 - **It works only while a Claude Code session with the factory is open.**
 
 Before you turn it on, know that:
@@ -161,6 +166,26 @@ Before you turn it on, know that:
 - **With `merge: auto`, a ticket can go all the way to a merge with nobody looking.**
 
 To hold one ticket back, pause its job. Closing the ticket, removing its label or assigning it to someone else isn't enough once it was taken in. To end the mode, turn Auto start off, or set `next: ask`. Jobs that are under way go on. If you edit the file by hand, the change applies from the next factory command.
+
+## After a merge
+
+After the factory merges a job, it follows the CI of that commit on your base branch. If CI passes, or there is none, you hear nothing. If the merge seems to have broken the branch, you hear which check failed, with its link.
+
+- **It looks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. In a new session, the next factory command except `board` and `init` picks it up again. If CI isn't done after 2 hours, it tells you so and stops.
+- **It follows only what the factory merged,** and not a PR that you merged on GitHub or that waited in a merge queue. It looks at every check of a push to that commit, also those of other services, but not at nightly runs.
+- **A check that failed before the merge doesn't count.** It looks at up to 10 commits before it. If the run before was canceled, nobody can tell which merge did it: you hear of the check, and nothing else happens.
+- **A check that looks flaky runs again once.** That works only for GitHub Actions. If it fails again, the merge is blamed.
+- **While the branch is broken, no ticket starts by itself.** With [`next: auto`](#starting-tickets-automatically), ready tickets wait. Jobs that are under way go on, and `/factory:next` still starts one. The wait ends by itself once the failed checks pass on a newer commit, or all checks of the newest commit pass. For that, it goes on looking every 5 minutes, also after the 2 hours, which uses some of your Claude usage.
+
+### Undoing a merge
+
+`/factory:revert <job-id>`, or Revert in the app, opens a PR that undoes a merge which broke your base branch.
+
+- **It starts only when you ask for it, and merges only after you approve it,** with `/factory:approve` or in the app, also with `merge: auto`. Then the factory merges your base branch in, runs your checks, and merges it.
+- **No reviewer looks at it.** If its branch gets any other commit, the factory doesn't merge it. You still can, on GitHub.
+- **You can't rework or watch it,** since a fix would make it more than a revert. Stop it, and ask for a new one.
+- **If later commits changed the same lines,** it can't be undone automatically. Then it says so and opens nothing.
+- **The ticket and the backlog stay as they are.** Start the work again with `/factory:run`.
 
 ## Watching a PR
 

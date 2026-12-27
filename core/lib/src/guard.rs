@@ -4,11 +4,11 @@
 use crate::board::{self, text};
 use crate::github;
 use crate::project::{self, Project};
-use crate::rules;
 use serde_json::{Value, json};
 use std::path::Path;
 
-const OURS: [&str; 9] = ["board.json", "run.json", "agents.json", "watch.json", "person.json", "requests.json", "session.json", "log.jsonl", "projects.json"];
+const OURS: [&str; 10] =
+    ["board.json", "run.json", "agents.json", "watch.json", "base.json", "person.json", "requests.json", "session.json", "log.jsonl", "projects.json"];
 
 /// Handles one event. The answer is what the hook prints, if anything.
 pub fn hook(input: &str) -> Option<String> {
@@ -42,6 +42,7 @@ fn typed(project: &Project, event: &Value) {
     let args = event["command_args"].as_str().unwrap_or("").trim();
     let command = match event["command_name"].as_str() {
         Some("factory:approve") => "approve",
+        Some("factory:revert") => "revert",
         Some("factory:watch") if !args.is_empty() => "watch",
         Some("factory:review") => "review",
         _ => return,
@@ -109,7 +110,7 @@ fn merge(project: &Project, words: &[&str]) -> Option<String> {
     if job["stage"] == "stopped" {
         return Some(format!("The user stopped the factory's job {id}, so the factory doesn't merge this PR any more. The user can merge it on GitHub themselves."));
     }
-    let can = rules::commands(text(job, "stage"), text(job, "reason"), false, false, false).contains(&"approve");
+    let can = board::commands(&all, job).contains(&"approve");
     let how = if job["stage"] == "paused" {
         format!("The user paused that job. They can go on with /factory:resume {id}, or click Resume in the app.")
     } else if can {
@@ -154,6 +155,7 @@ mod tests {
             "sed -i '' s/a/b/ .factory/jobs/a/run.json",
             "cp x .factory/board.json",
             "echo {} > .factory/jobs/a/agents.json",
+            "echo {} > .factory/jobs/a/base.json",
             "git push --force origin factory/a",
             "git push origin +HEAD:refs/heads/factory/a",
             "git push --force-with-lease origin factory/a",
@@ -185,6 +187,7 @@ mod tests {
         assert!(stopped.contains("stopped the factory's job e") && stopped.contains("merge it on GitHub themselves"), "{stopped}");
         assert!(!stopped.contains("/factory:"), "{stopped}");
         assert!(file("/r/.factory/board.json").is_some());
+        assert!(file("/r/.factory/jobs/a/base.json").is_some());
         assert!(file("/r/.factory/inbox/a.md").is_none());
         assert!(file("/r/src/board.json").is_none());
         std::fs::remove_dir_all(p.root).unwrap();
@@ -206,6 +209,16 @@ mod tests {
         assert!(!project::take_proof(&p, "approve", "b").unwrap());
         assert!(project::take_proof(&p, "approve", "a").unwrap());
         assert!(!project::take_proof(&p, "approve", "a").unwrap(), "it counts only once");
+        // An approval is no proof for a revert, and the other way round.
+        event(json!({ "command_name": "factory:revert", "agent_id": "x" }));
+        event(json!({ "command_name": "other:revert" }));
+        event(json!({}));
+        assert!(!project::take_proof(&p, "revert", "a").unwrap());
+        assert!(project::take_proof(&p, "approve", "a").unwrap());
+        event(json!({ "command_name": "factory:revert", "command_args": " a " }));
+        assert!(!project::take_proof(&p, "approve", "a").unwrap());
+        assert!(project::take_proof(&p, "revert", "a").unwrap());
+        assert!(!project::take_proof(&p, "revert", "a").unwrap(), "it counts only once");
         std::fs::remove_dir_all(p.root).unwrap();
     }
 }

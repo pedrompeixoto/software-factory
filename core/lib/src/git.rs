@@ -70,6 +70,29 @@ pub fn merge(dir: &Path, from: &str) -> Result<bool> {
     if conflict { Ok(false) } else { fail(format!("`git merge` failed: {}", done.reason())) }
 }
 
+/// If every commit of the branch since `from` is one of `mine`, or a clean merge of the base branch.
+pub fn only_known(dir: &Path, from: &str, base: &str, mine: &[&str]) -> Result<bool> {
+    for line in out(dir, &["log", "--first-parent", "--format=%H %P", &format!("{from}..HEAD")])?.lines() {
+        let ids: Vec<&str> = line.split_whitespace().collect();
+        if mine.iter().any(|m| ids[0].starts_with(m)) {
+            continue;
+        }
+        // For a merge, this shows only what was resolved by hand.
+        let clean = ids.len() == 3
+            && contains(dir, ids[2], &format!("origin/{base}"))?
+            && out(dir, &["show", "--remerge-diff", "--ignore-submodules=none", "--format=", ids[0]])?.trim().is_empty();
+        if !clean {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Commits from `from` back, along the first parents, and `from` itself first.
+pub fn history(dir: &Path, from: &str, most: usize) -> Result<Vec<String>> {
+    Ok(out(dir, &["rev-list", "--first-parent", &format!("--max-count={most}"), from])?.lines().map(str::to_string).collect())
+}
+
 /// `owner/repo` from the address of `origin`, if that is on github.com.
 pub fn origin(dir: &Path) -> Result<String> {
     let url = line(dir, &["config", "--get", "remote.origin.url"]).map_err(|_| "There is no remote `origin`.".to_string())?;

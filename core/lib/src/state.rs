@@ -1,4 +1,5 @@
-//! What `factory state` prints: settings, unfinished jobs, backlog, active watches and new tickets. It changes nothing.
+//! What `factory state` prints: settings, unfinished jobs, backlog, active watches, the base branch and
+//! new tickets. It changes nothing.
 
 use crate::board::{self, text};
 use crate::config::{AGENTS, Config};
@@ -62,6 +63,19 @@ pub fn print(p: &Project) -> String {
         }
     }
     out += &list(&watches);
+
+    out += "\n## The base branch after merges\n\n";
+    let mut merges = Vec::new();
+    for job in all.iter().flat_map(board::jobs).filter(|j| j["stage"] == "merged") {
+        let id = text(job, "id");
+        let b = project::read_json(&p.job(id).join("base.json"), json!({})).unwrap_or(json!({}));
+        if job["broken"] == true {
+            merges.push(format!("- {}: broke it. {}", clean(id), clean(text(job, "note"))));
+        } else if b["status"] == "following" {
+            merges.push(format!("- {}: its merge is followed until {} (UTC)", clean(id), text(&b, "until")));
+        }
+    }
+    out += &list(&merges);
 
     out += "\n## The app\n\n";
     let requests = project::requests(p).unwrap_or_default();
