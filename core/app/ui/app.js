@@ -386,7 +386,7 @@ async function poll() {
     }
     updateActivity()
     updateModels()
-    waiting = jobs.filter((j) => j.stage === 'needs-human').length
+    waiting = jobs.filter((j) => j.stage === 'needs-human' || isBroken(j) && j.commands?.includes('fix')).length
     const active = jobs.filter((j) => ACTIVE.includes(j.stage)).length
     $('status').className = ''
     $('status').textContent = `${active} active${waiting ? `, ${waiting} waiting for you` : ''}`
@@ -407,7 +407,7 @@ async function poll() {
 const ON_CARD = ['needs-human', 'ready', 'queued', 'watching', 'paused']
 const IN_PANEL = ['pause', 'stop'] // only there, to keep the cards calm
 const DO = {
-  approve: { name: 'Approve', main: true, title: 'Merge this job?', ok: 'Approve and merge', text: 'The factory merges the base branch in, runs the checks again, and then merges the PR.' },
+  approve: { name: 'Approve', main: true, title: 'Merge this job?', ok: 'Approve and merge', text: 'The factory merges the base branch in, runs the checks, and then merges the PR.' },
   answer: { name: 'Answer', main: true, title: 'Answer the questions', ok: 'Send', words: 'Your answer', questions: true },
   rework: { name: 'Rework', title: 'What should change?', ok: 'Send back', words: 'Your feedback for the builder' },
   start: { name: 'Start', main: true, title: 'Start this job?', ok: 'Start', text: 'It is planned, built and reviewed.' },

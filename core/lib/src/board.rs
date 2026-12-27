@@ -43,9 +43,23 @@ pub fn undone_by<'a>(board: &'a Value, id: &str) -> Option<&'a Value> {
     jobs(board).iter().find(|j| j["revert"] == id && j["stage"] != "stopped")
 }
 
-/// If a job that fixes or undoes another one is under way.
-fn mending(board: &Value, id: &str) -> bool {
-    jobs(board).iter().any(|j| (j["fixes"] == id || j["revert"] == id) && !["merged", "stopped"].contains(&text(j, "stage")))
+/// The jobs under way that fix or undo another one.
+pub fn menders<'a>(board: &'a Value, id: &str) -> Vec<&'a Value> {
+    jobs(board).iter().filter(|j| (j["fixes"] == id || j["revert"] == id) && !["merged", "stopped"].contains(&text(j, "stage"))).collect()
+}
+
+/// A job, the job that it fixes, the one which that fixes, and so on.
+pub fn fixed_by(board: &Value, id: &str) -> Vec<String> {
+    let mut all = vec![id.to_string()];
+    while let Some(next) = all.last().and_then(|id| job(board, id)).and_then(|j| j["fixes"].as_str()).filter(|n| !all.iter().any(|id| id == n)) {
+        all.push(next.to_string());
+    }
+    all
+}
+
+/// If a merge broke the base branch, and the user hasn't chosen yet between a fix and a revert.
+pub fn needs_choice(board: &Value, job: &Value) -> bool {
+    commands(board, job).contains(&"fix")
 }
 
 /// The commands that a job takes now.
@@ -58,7 +72,7 @@ pub fn commands(board: &Value, job: &Value) -> Vec<&'static str> {
         auto: job["auto"] == true,
         broken: job["broken"] == true,
         undone: undone_by(board, text(job, "id")).is_some(),
-        mending: mending(board, text(job, "id")),
+        mending: !menders(board, text(job, "id")).is_empty(),
         revert: job["revert"].is_string(),
     })
 }
@@ -343,7 +357,15 @@ mod tests {
         assert_eq!(of(&b, "a"), ["fix", "revert"]);
         change(&mut b, "add", "f", "", &[("title", "F"), ("fixes", "a")]).unwrap();
         assert_eq!(of(&b, "a"), ["revert"]);
+        assert!(!needs_choice(&b, job(&b, "a").unwrap()));
+        change(&mut b, "add", "g", "", &[("title", "G"), ("fixes", "f")]).unwrap();
+        assert_eq!(fixed_by(&b, "g"), ["g", "f", "a"]);
+        change(&mut b, "set", "a", "", &[("fixes", "g")]).unwrap();
+        assert_eq!(fixed_by(&b, "g"), ["g", "f", "a"], "a circle ends");
+        change(&mut b, "set", "a", "", &[("fixes", "null")]).unwrap();
+        change(&mut b, "stop", "g", "stopped", &[]).unwrap();
         change(&mut b, "stop", "f", "merged", &[]).unwrap();
+        assert!(needs_choice(&b, job(&b, "a").unwrap()));
         assert_eq!(of(&b, "a"), ["fix", "revert"], "the fix didn't help");
         change(&mut b, "add", "r", "", &[("title", "R"), ("stage", "needs-human"), ("reason", "pr"), ("revert", "a")]).unwrap();
         assert!(of(&b, "a").is_empty());

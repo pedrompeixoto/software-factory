@@ -68,7 +68,7 @@ fn projects() -> Result<Value> {
         .filter_map(Value::as_str)
         .map(|root| {
             let p = Project { root: root.into() };
-            let waiting = p.board().map_or(0, |b| board::jobs(&b).iter().filter(|j| j["stage"] == "needs-human").count());
+            let waiting = p.board().map_or(0, |b| board::jobs(&b).iter().filter(|j| j["stage"] == "needs-human" || board::needs_choice(&b, j)).count());
             json!({ "root": root, "name": p.name(), "there": p.path("board.json").exists(), "waiting": waiting })
         })
         .collect();

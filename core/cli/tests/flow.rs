@@ -1655,7 +1655,11 @@ fn a_merge_that_breaks_the_base_branch_is_told() {
     assert!(say.lines().count() <= 2, "{say}");
     let job = w.job("change-a");
     assert_eq!((&job["stage"], &job["broken"], &job["note"]), (&json!("merged"), &json!(true), &json!(format!("CI / test fails on main: {link}"))));
-    assert!(w.try_run("state").unwrap().contains("- change-a: broke it. CI / test fails on main"));
+    let state = w.try_run("state").unwrap();
+    assert!(
+        state.contains("- change-a: broke it. CI / test fails on main") && state.contains("The user can choose: /factory:fix change-a or /factory:revert change-a"),
+        "{state}"
+    );
     assert!(w.try_run("rework change-a").unwrap_err().contains("It takes: fix, revert."));
     assert!(!w.dir.join("fake/rerun").exists());
 
@@ -1949,13 +1953,97 @@ fn the_user_can_choose_a_fix() {
 }
 
 #[test]
+fn a_fix_of_an_outsiders_job_waits_for_the_user() {
+    for (author, stage) in [("NONE", "needs-human"), ("OWNER", "merged")] {
+        let w = World::with_tickets("- merge: auto", author, &["Fix it"]);
+        w.is_ready("fix-it");
+        w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+        w.run("take");
+        w.plan("fix-it", "src/a.txt");
+        w.build("fix-it", "two");
+        w.review("fix-it", 1, ["PASS"; 3]);
+        w.decide("fix-it", "ESCALATE");
+        w.approve("fix-it");
+        w.ci(&w.tip(), &[ran("test", "FAILURE")]);
+        w.run("watch");
+        w.write("jobs/fix-it/base/answers.json", CAUSED);
+        w.run("done fix-it judge-base");
+        w.types("factory:fix", "fix-it");
+        w.run("fix fix-it");
+        let id = "fix-main-after-7";
+        let request = fs::read_to_string(w.file(&format!("jobs/{id}/request.md"))).unwrap();
+        assert_eq!(request.contains("Outside author: yes"), author == "NONE", "{request}");
+        w.intake(id);
+        w.plan(id, "src/a.txt");
+        w.build(id, "fixed");
+        w.review(id, 1, ["PASS"; 3]);
+        w.decide(id, "APPROVE");
+        if stage == "merged" {
+            w.run(&format!("done {id} checks pass"));
+        }
+        assert_eq!(w.stage(id), stage, "{author}");
+    }
+}
+
+#[test]
+fn a_fix_or_revert_that_is_not_needed_any_more_is_named() {
+    for paused in [false, true] {
+        let w = World::new(CONFIG);
+        w.breaks();
+        w.types("factory:fix", "change-a");
+        w.run("fix change-a");
+        w.reverts();
+        if paused {
+            w.run("pause revert-7");
+        }
+        w.ci(&w.push("src/a.txt", "three"), &[ran("test", "SUCCESS")]);
+        let say = told(&w.run("watch"));
+        for id in ["fix-main-after-7", "revert-7"] {
+            assert!(say.contains(&format!("{id} is still open, and may not be needed any more. /factory:stop {id} ends it.")), "{say}");
+        }
+        if paused {
+            w.run("resume revert-7");
+        }
+        let job = w.job("revert-7");
+        assert_eq!(job["stage"], "needs-human");
+        assert!(job["note"].as_str().unwrap().starts_with("main passes again, so this may not be needed any more."), "{job}");
+        let say = told(&w.run("stop revert-7"));
+        assert!(say.contains("passes again without it") && !say.contains("/factory:revert"), "{say}");
+    }
+}
+
+#[test]
+fn a_merge_that_is_to_blame_already_gets_no_rerun() {
+    let w = World::new(CONFIG);
+    let status = |state: &str| json!({ "__typename": "StatusContext", "context": "deploy", "state": state, "targetUrl": "https://deploy.example.com/7", "createdAt": "2026-01-01T10:00:00Z" });
+    w.ci(&w.tip(), &[ran("test", "SUCCESS"), status("SUCCESS")]);
+    let commit = w.merge_job("change-a", "Change a", "src/a.txt", "two");
+    w.ci(&commit, &[ran("test", "FAILURE"), status("FAILURE")]);
+    w.run("watch");
+    w.write("jobs/change-a/base/answers.json", FLAKY);
+    assert!(told(&w.run("done change-a judge-base")).contains("deploy fails on main"));
+    assert!(w.is_broken("change-a") && !w.dir.join("fake/rerun").exists());
+}
+
+#[test]
+fn a_fix_that_was_refused_needs_a_new_command() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.types("factory:fix", "change-a");
+    w.run("fix change-a");
+    w.types("factory:fix", "change-a");
+    assert!(w.try_run("fix change-a").unwrap_err().contains("It takes: revert."));
+    assert!(!fs::read_to_string(w.file("person.json")).unwrap().contains("\"fix\""));
+}
+
+#[test]
 fn a_fix_can_be_given_up_for_a_revert() {
     let w = World::new(CONFIG);
     w.breaks();
     w.types("factory:fix", "change-a");
     w.run("fix change-a");
     w.types("factory:fix", "change-a");
-    assert!(told(&w.run("stop fix-main-after-7")).contains("/factory:fix change-a makes a new one"));
+    assert!(told(&w.run("stop fix-main-after-7")).contains("/factory:fix change-a makes a new one."));
     assert!(w.try_run("fix change-a").unwrap_err().contains("no sign"));
     w.reverts();
     w.types("factory:fix", "change-a");
@@ -2042,6 +2130,7 @@ fn a_revert_with_another_commit_is_not_merged() {
     w.sh("rm -rf other && git clone -q -b factory/revert-7 fake/repo.git other && cd other && echo mine > src/mine.txt && git add -A && git commit -qm mine && git push -q origin factory/revert-7");
     let next = w.approve("revert-7");
     assert!(told(&next).contains("other changes than the revert") && told(&next).contains("merge it on GitHub"), "{next}");
+    assert!(!told(&next).contains("tries again"), "it can't help: {next}");
     assert_eq!((w.stage("revert-7"), w.sh("git -C fake/repo.git show main:src/a.txt")), ("needs-human".into(), "two".into()));
     // The user merges it there, and the factory notices.
     w.sh("gh pr merge 8 --squash --match-head-commit $(git -C fake/repo.git rev-parse factory/revert-7)");

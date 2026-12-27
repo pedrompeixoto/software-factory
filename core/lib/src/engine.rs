@@ -180,7 +180,7 @@ impl Engine {
         let undoes = self.job(id)?["revert"].as_str().map(str::to_string);
         let mut note = one_line(note, "Something went wrong.");
         if let Some(other) = undoes.as_ref().filter(|_| reason == "problem") {
-            note = format!("{note} Stop it, and then use /factory:revert {other} again.");
+            note = if self.is_broken(other) { format!("{note} Stop it, and then use /factory:revert {other} again.") } else { format!("{note} Stop it.") };
         }
         self.project.change("stop", id, "needs-human", &[("reason", reason), ("note", &note)])?;
         self.edit(id, |run| {
@@ -198,6 +198,7 @@ impl Engine {
                 say = format!("{say}\n{}\nAnswer with /factory:answer {id} <answer>, or in the app.", section(&intake, "## Questions").unwrap_or_default());
             }
             "problem" if undoes.is_some() => say = format!("{say} /factory:stop {id} stops it."),
+            _ if undoes.is_some() && !follow::is_exact(self, id).unwrap_or(true) => say = format!("{say} {pr} /factory:stop {id} ends it here."),
             _ if undoes.is_some() => say = format!("{say} {pr} /factory:approve {id} tries again, and /factory:stop {id} ends it. Both are in the app too."),
             "problem" => say = format!("{say} Send it back with /factory:rework {id} <feedback>."),
             _ => {
@@ -210,6 +211,10 @@ impl Engine {
             watch::start(self, id)?;
         }
         Ok(())
+    }
+
+    fn is_broken(&self, id: &str) -> bool {
+        self.job(id).is_ok_and(|j| j["broken"] == true)
     }
 
     fn tries(&self, id: &str, step: &str) -> Result<u64> {
@@ -751,7 +756,13 @@ impl Engine {
         self.human(id, "pr", &note)
     }
 
+    /// If someone outside the project wrote the job's ticket, or that of a job that it fixes: the fix builds on the same text.
     pub fn outside(&self, id: &str) -> bool {
+        let Ok(board) = self.project.board() else { return true };
+        board::fixed_by(&board, id).iter().any(|id| self.outsiders_ticket(id))
+    }
+
+    fn outsiders_ticket(&self, id: &str) -> bool {
         // Only the lines above the description are the factory's own, and the title in them is the author's. So compare whole lines.
         let inside = |t: &str| t.lines().take_while(|l| *l != "## Description").any(|l| l == "- Outside author: no");
         self.project.read(id, "ticket.md").is_some_and(|t| !inside(&t))
@@ -1371,7 +1382,7 @@ impl Engine {
         let again = match other {
             Some((command, other)) => {
                 while project::take_proof(&self.project, command, other)? {} // a new one needs a new command
-                format!("/factory:{command} {other} makes a new one, if that is still needed.")
+                if self.is_broken(other) { format!("/factory:{command} {other} makes a new one.") } else { "The base branch passes again without it.".into() }
             }
             None => "/factory:run starts the work again, as a new job.".into(),
         };
