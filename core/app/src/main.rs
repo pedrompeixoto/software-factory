@@ -604,7 +604,7 @@ mod tests {
             line("assistant", "2026-01-01T10:01:00.5Z", json!([{ "type": "text", "text": "Hi" }, { "type": "tool_use", "name": "Bash", "input": { "command": "ls" } }]));
         std::fs::write(folder.join("agent-a1.jsonl"), prompt + &steps).unwrap();
         let now = load(name).unwrap();
-        let step = json!({ "time": "2026-01-01T10:01:00Z", "doing": "Running", "done": "Ran", "code": "ls" });
+        let step = json!({ "time": "2026-01-01T10:01:00Z", "doing": "Listing files", "done": "Listed files", "code": null, "command": "ls" });
         assert_eq!(now["builders"], json!({ "a": { "start": "2026-01-01T10:00:00Z", "last": "2026-01-01T10:01:00Z", "step": step } }));
         assert!(!now["jobs"].to_string().contains("10:01"), "the board isn't drawn again for a step");
         let list = files(name, "a").unwrap()["steps"].as_str().unwrap().to_string();

@@ -17,6 +17,20 @@ const KEEP: usize = 1000; // steps of one transcript
 const CODE: usize = 80; // characters
 const TEXT: usize = 200;
 
+/// The words for a command that has no description, by the whole words that it starts with.
+const COMMANDS: [(&[&str], &str, &str); 10] = [
+    (&["npm test", "npm run test", "pnpm test", "yarn test", "cargo test", "go test", "pytest"], "Running the tests", "Ran the tests"),
+    (&["npm run build", "pnpm build", "yarn build", "cargo build", "go build"], "Building the project", "Built the project"),
+    (&["npm run lint", "pnpm lint", "yarn lint", "cargo clippy", "cargo check"], "Checking the code", "Checked the code"),
+    (&["cargo fmt"], "Checking the code format", "Checked the code format"), // only with `--check`
+    (&["npm install", "npm ci", "pnpm install", "yarn install"], "Installing the dependencies", "Installed the dependencies"),
+    (&["git status", "git diff"], "Looking at the changes", "Looked at the changes"),
+    (&["git log", "git show"], "Looking at the Git history", "Looked at the Git history"),
+    (&["git commit"], "Committing the changes", "Committed the changes"),
+    (&["grep", "rg", "git grep"], "Searching the files", "Searched the files"),
+    (&["ls"], "Listing files", "Listed files"),
+];
+
 /// The builder that works on a job of the board now, as `run.json` names it.
 pub fn at_work(p: &Project, job: &Value) -> Option<Value> {
     let id = board::text(job, "id");
@@ -81,7 +95,13 @@ pub struct Step {
 
 #[derive(Debug, PartialEq)]
 pub enum What {
-    Tool { doing: &'static str, done: &'static str, code: Option<String> },
+    /// `code` belongs to the words, as in "Reading `a.rs`". `command` is what ran, if the words don't have it.
+    Tool {
+        doing: String,
+        done: String,
+        code: Option<String>,
+        command: Option<String>,
+    },
     Text(String),
 }
 
@@ -89,7 +109,13 @@ impl Step {
     pub fn json(&self) -> Value {
         let time = time::format(self.time);
         match &self.what {
-            What::Tool { doing, done, code } => json!({ "time": time, "doing": doing, "done": done, "code": code }),
+            What::Tool { doing, done, code, command } => {
+                let mut step = json!({ "time": time, "doing": doing, "done": done, "code": code });
+                if let Some(command) = command {
+                    step["command"] = json!(command);
+                }
+                step
+            }
             What::Text(text) => json!({ "time": time, "text": text }),
         }
     }
@@ -241,7 +267,8 @@ impl Places {
         Places { worktrees, all }
     }
 
-    /// A block of the builder's message. Only the fields that are named here are ever read: others hold whole files.
+    /// A block of the builder's message. Only the fields that are named here and in `bash` are ever read: others hold
+    /// whole files.
     fn what(&self, block: &Value) -> Option<What> {
         if block["type"] == "text" {
             return self.short(block["text"].as_str()?, TEXT, false).map(What::Text);
@@ -252,14 +279,27 @@ impl Places {
         let (name, input) = (block["name"].as_str()?, &block["input"]);
         let path = || self.short(input["file_path"].as_str().or(input["notebook_path"].as_str())?, CODE, false);
         let (doing, done, code) = match name {
-            "Bash" => ("Running", "Ran", self.command(input["command"].as_str()?)?),
-            "Read" => ("Reading", "Read", path()?),
-            "Edit" | "MultiEdit" | "NotebookEdit" => ("Editing", "Edited", path()?),
-            "Write" => ("Writing", "Wrote", path()?),
-            "SubagentHandback" => return Some(What::Tool { doing: "Handing back its report", done: "Handed back its report", code: None }),
-            _ => ("Using", "Used", self.short(name, CODE, false)?),
+            "Bash" => return self.bash(input),
+            "Read" => ("Reading", "Read", Some(path()?)),
+            "Edit" | "MultiEdit" | "NotebookEdit" => ("Editing", "Edited", Some(path()?)),
+            "Write" => ("Writing", "Wrote", Some(path()?)),
+            "Grep" | "Glob" => ("Searching the files", "Searched the files", None),
+            "SubagentHandback" => ("Handing back its report", "Handed back its report", None),
+            _ => ("Using", "Used", Some(self.short(name, CODE, false)?)),
         };
-        Some(What::Tool { doing, done, code: Some(code) })
+        Some(What::Tool { doing: doing.into(), done: done.into(), code, command: None })
+    }
+
+    /// A command in plain words: its description, or else the words of a known command, or else the command itself.
+    fn bash(&self, input: &Value) -> Option<What> {
+        let text = input["command"].as_str()?;
+        let command = self.command(text)?;
+        let description = input["description"].as_str().and_then(|d| self.short(d, CODE, false));
+        let words = description.map(|d| (d.clone(), d)).or_else(|| known(self.without_cd(text.trim())).map(|(doing, done)| (doing.into(), done.into())));
+        Some(match words {
+            Some((doing, done)) => What::Tool { doing, done, code: None, command: Some(command) },
+            None => What::Tool { doing: "Running".into(), done: "Ran".into(), code: Some(command), command: None },
+        })
     }
 
     /// The first line of a command, since the next ones can hold a file's content.
@@ -296,6 +336,26 @@ impl Places {
         let start: String = text.chars().take(max - 1).collect();
         Some(format!("{}…", start.trim_end()))
     }
+}
+
+/// The words for a command of the table, in both forms. Nothing if it may do a second thing, which the words would hide.
+/// This isn't a shell parser: a `;` in quotes is refused too.
+fn known(command: &str) -> Option<(&'static str, &'static str)> {
+    let command = command.replace("2>&1", " ");
+    if command.contains(['\n', '\r', '&', ';', '>', '<', '`']) || command.contains("$(") {
+        return None;
+    }
+    let mut parts = command.split('|').map(|part| part.split_whitespace().collect::<Vec<_>>());
+    let words = parts.next()?;
+    if !parts.all(|part| part.first().is_some_and(|first| ["head", "tail", "grep", "wc"].contains(first))) {
+        return None;
+    }
+    let starts = |start: &&str| words.starts_with(&start.split(' ').collect::<Vec<_>>());
+    let (_, doing, done) = COMMANDS.iter().find(|(all, ..)| all.iter().any(starts))?;
+    if words.starts_with(&["cargo", "fmt"]) && !words.contains(&"--check") {
+        return Some(("Formatting the code", "Formatted the code"));
+    }
+    Some((doing, done))
 }
 
 /// Takes a folder off the paths in a text. The folder itself becomes `.`.
@@ -369,7 +429,7 @@ mod tests {
             Places::new(&self.project, "a").what(&block).map(|what| match what {
                 What::Text(text) => format!("“{text}”"),
                 What::Tool { doing, code: Some(code), .. } => format!("{doing} `{code}`"),
-                What::Tool { doing, .. } => doing.into(),
+                What::Tool { doing, .. } => doing,
             })
         }
 
@@ -409,17 +469,19 @@ mod tests {
         let s = Sample::new("names");
         let secret = "SECRET";
         for (name, input, doing, done, code) in [
-            ("Bash", json!({ "command": "npm test", "description": secret }), "Running", "Ran", Some("npm test")),
-            ("Read", json!({ "file_path": "/etc/hosts" }), "Reading", "Read", Some("/etc/hosts")),
+            ("Bash", json!({ "command": "make", "timeout": secret }), "Running", "Ran", Some("make")),
+            ("Read", json!({ "file_path": "/etc/hosts", "description": secret }), "Reading", "Read", Some("/etc/hosts")),
             ("Edit", json!({ "file_path": "/a.js", "old_string": secret, "new_string": secret }), "Editing", "Edited", Some("/a.js")),
             ("MultiEdit", json!({ "file_path": "/a.js", "edits": [secret] }), "Editing", "Edited", Some("/a.js")),
             ("NotebookEdit", json!({ "notebook_path": "/a.ipynb", "new_source": secret }), "Editing", "Edited", Some("/a.ipynb")),
-            ("Write", json!({ "file_path": "/a.js", "content": secret }), "Writing", "Wrote", Some("/a.js")),
+            ("Write", json!({ "file_path": "/a.js", "content": secret, "description": secret }), "Writing", "Wrote", Some("/a.js")),
             ("SubagentHandback", json!({ "message": secret }), "Handing back its report", "Handed back its report", None),
-            ("Grep", json!({ "pattern": secret }), "Using", "Used", Some("Grep")),
+            ("Grep", json!({ "pattern": secret, "description": secret }), "Searching the files", "Searched the files", None),
+            ("Glob", json!({ "pattern": secret }), "Searching the files", "Searched the files", None),
+            ("Agent", json!({ "description": secret, "prompt": secret }), "Using", "Used", Some("Agent")),
         ] {
             let what = Places::new(&s.project, "a").what(&tool(name, input)).unwrap();
-            assert_eq!(what, What::Tool { doing, done, code: code.map(String::from) }, "{name}");
+            assert_eq!(what, What::Tool { doing: doing.into(), done: done.into(), code: code.map(String::from), command: None }, "{name}");
         }
         assert_eq!(s.shown(json!({ "type": "text", "text": "Now\n the tests." })).unwrap(), "“Now the tests.”");
         for block in [
@@ -428,6 +490,8 @@ mod tests {
             json!({ "type": "tool_result", "content": secret }),
             json!({ "type": "new", "text": secret }),
             tool("Bash", json!({})),
+            tool("Bash", json!({ "description": secret })),
+            tool("Bash", json!({ "command": " ", "description": secret })),
             tool("Write", json!({ "content": secret })),
             json!("text"),
         ] {
@@ -447,11 +511,11 @@ mod tests {
         file.write_all(&[bash("10:00:04", "bad ").trim_end().as_bytes(), b"\xff\n"].concat()).unwrap();
         s.add(&line("assistant", "10:00:05", json!("plain")));
         assert_eq!(s.read().unwrap().steps().count(), 0);
-        s.add(&bash("10:00:06", "ls"));
+        s.add(&bash("10:00:06", "make"));
         let reader = s.read().unwrap();
-        assert_eq!(codes(reader), ["ls"]);
+        assert_eq!(codes(reader), ["make"]);
         assert_eq!((reader.start(), reader.last().unwrap().time), (at("10:00:00"), at("10:00:06").unwrap()));
-        assert_eq!(reader.last().unwrap().json(), json!({ "time": "2026-01-01T10:00:06Z", "doing": "Running", "done": "Ran", "code": "ls" }));
+        assert_eq!(reader.last().unwrap().json(), json!({ "time": "2026-01-01T10:00:06Z", "doing": "Running", "done": "Ran", "code": "make" }));
     }
 
     #[test]
@@ -542,18 +606,112 @@ mod tests {
         assert_eq!(read(s.project.job("a").join("spec.md").display().to_string()), "Reading `spec.md`");
 
         for start in [format!("cd {tree} && "), format!("cd \"{tree}\" &&\n"), format!("cd '{tree}/'; "), format!("cd {tree}\n"), format!("cd {tree}-watch&&")] {
-            assert_eq!(s.command(&format!("{start}npm test")), "Running `npm test`", "{start}");
+            assert_eq!(s.command(&format!("{start}make")), "Running `make`", "{start}");
+            assert_eq!(s.command(&format!("{start}npm test")), "Running the tests", "{start}");
         }
         assert_eq!(s.command(&format!("cd {tree}/core && ls {tree} \"{tree}/b c\"")), "Running `cd core && ls . \"b c\"`");
         assert_eq!(s.command(&format!("cd {tree}")), "Running `cd .`");
         assert_eq!(s.command(&format!("cd {tree} && cat > a.txt <<'EOF'\nSECRET\nEOF")), "Running `cat > a.txt <<'EOF'…`");
-        assert_eq!(s.command("ls\u{202e}  -l\u{1b}[31m\t.\n"), "Running `ls -l [31m .`");
+        assert_eq!(s.command("du\u{202e}  -h\u{1b}[31m\t.\n"), "Running `du -h [31m .`");
 
         let long = s.command(&"é日".repeat(60));
         assert_eq!(long, format!("Running `{}é…`", "é日".repeat(39)));
         assert_eq!(s.command(&"é".repeat(80)), format!("Running `{}`", "é".repeat(80)));
         let text = s.shown(json!({ "type": "text", "text": "ü".repeat(201) })).unwrap();
         assert_eq!(text, format!("“{}…”", "ü".repeat(199)));
+    }
+
+    #[test]
+    fn a_description_says_what_a_command_does() {
+        let s = Sample::new("description");
+        let tree = s.worktree();
+        let what =
+            |command: &str, description: Value| Places::new(&s.project, "a").what(&tool("Bash", json!({ "command": command, "description": description }))).unwrap();
+        let long = "é".repeat(81);
+        for (description, shown) in [
+            ("Run the unit tests", "Run the unit tests".to_string()),
+            (" Run\u{202e} the\u{1b}\n\ttests ", "Run the tests".into()),
+            (&format!("List {tree}/src"), "List src".into()),
+            (&long, format!("{}…", "é".repeat(79))),
+        ] {
+            let command = format!("cd {tree} && npm test {tree}/a.js");
+            let expected = What::Tool { doing: shown.clone(), done: shown.clone(), code: None, command: Some("npm test a.js".into()) };
+            assert_eq!(what(&command, json!(description)), expected);
+            let step = Step { time: at("10:00:00").unwrap(), what: expected };
+            let json = json!({ "time": "2026-01-01T10:00:00Z", "doing": shown, "done": shown, "code": null, "command": "npm test a.js" });
+            assert_eq!(step.json(), json);
+        }
+        let What::Tool { command, .. } = what("cat > a.txt <<'EOF'\nSECRET\nEOF", json!("Write a file")) else { panic!() };
+        assert_eq!(command.unwrap(), "cat > a.txt <<'EOF'…");
+        for none in [json!(""), json!(" \n\u{200b}"), json!(7), json!(["Run"]), Value::Null] {
+            let raw = What::Tool { doing: "Running".into(), done: "Ran".into(), code: Some("make".into()), command: None };
+            assert_eq!(what("make", none.clone()), raw, "{none}");
+            let known = What::Tool { doing: "Listing files".into(), done: "Listed files".into(), code: None, command: Some("ls".into()) };
+            assert_eq!(what("ls", none.clone()), known, "{none}");
+        }
+    }
+
+    #[test]
+    fn knows_common_commands() {
+        let s = Sample::new("known");
+        let tree = s.worktree();
+        let both = |command: &str| match Places::new(&s.project, "a").what(&tool("Bash", json!({ "command": command }))) {
+            Some(What::Tool { doing, done, code: None, command: Some(_) }) => (doing, done),
+            other => panic!("{command}: {other:?}"),
+        };
+        for (starts, doing, done) in [
+            ("npm test, npm run test, pnpm test, yarn test, cargo test, go test, pytest", "Running the tests", "Ran the tests"),
+            ("npm run build, pnpm build, yarn build, cargo build, go build", "Building the project", "Built the project"),
+            ("npm run lint, pnpm lint, yarn lint, cargo clippy, cargo check", "Checking the code", "Checked the code"),
+            ("cargo fmt --check, cargo fmt --all -- --check", "Checking the code format", "Checked the code format"),
+            ("cargo fmt, cargo fmt --all, cargo fmt | grep --check", "Formatting the code", "Formatted the code"),
+            ("npm install, npm ci, pnpm install, yarn install", "Installing the dependencies", "Installed the dependencies"),
+            ("git status, git diff", "Looking at the changes", "Looked at the changes"),
+            ("git log, git show", "Looking at the Git history", "Looked at the Git history"),
+            ("git commit", "Committing the changes", "Committed the changes"),
+            ("grep, rg, git grep", "Searching the files", "Searched the files"),
+            ("ls", "Listing files", "Listed files"),
+        ] {
+            for start in starts.split(", ") {
+                for command in [
+                    start.to_string(),
+                    format!("{start}  -x a"),
+                    format!("cd {tree} && {start}"),
+                    format!("{start} 2>&1"),
+                    format!("{start} | tail -20"),
+                    format!("cd {tree} && {start} 2>&1 | grep x | wc -l"),
+                ] {
+                    assert_eq!(both(&command), (doing.into(), done.into()), "{command}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn never_hides_a_second_command() {
+        let s = Sample::new("second");
+        for command in [
+            "npm test && rm -rf x",
+            "npm test & rm x",
+            "npm test || rm x",
+            "git status; ls",
+            "ls > a.txt",
+            "ls 2>&1 > a.txt",
+            "grep -f - < a.txt",
+            "ls `rm x`",
+            "ls $(rm x)",
+            "grep x | xargs rm",
+            "grep x | headless",
+            "ls |",
+            "cargo testing",
+            "npm run test:e2e",
+            "cargo",
+            "make",
+        ] {
+            assert_eq!(s.command(command), format!("Running `{command}`"));
+        }
+        assert_eq!(s.command("ls\nrm x"), "Running `ls…`");
+        assert_eq!(s.command(&format!("cd {}/core && ls", s.worktree())), "Running `cd core && ls`");
     }
 
     #[test]
