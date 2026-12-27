@@ -1,6 +1,7 @@
 //! The backlog, and the tickets that fill it. GitHub Issues are read here, and the tickets of MCP servers by the session.
 
 use crate::board::{self, text};
+use crate::config::Config;
 use crate::engine::{Engine, one_line};
 use crate::project::{self, Project};
 use crate::text::{clean, clean_lines, shown};
@@ -55,6 +56,17 @@ fn number(e: &Engine, id: &str) -> Result<u64> {
     number.parse().map_err(|_| format!("{} is no GitHub issue.", shown(id)))
 }
 
+/// The arguments of `gh` that list the open tickets which the settings ask for.
+pub fn list_args<'a>(config: &'a Config, repo: &'a str) -> Vec<&'a str> {
+    let label = config.get("label");
+    let mut args =
+        vec!["issue", "list", "--repo", repo, "--state", "open", "--label", label, "--search", "sort:created-asc", "--limit", "100", "--json", "number,title,url"];
+    if config.only_mine() {
+        args.extend(["--assignee", "@me"]);
+    }
+    args
+}
+
 /// Adds new tickets to the end of the backlog. Returns how many, or nothing if the session has to read them first, and then
 /// run `command`.
 pub fn fill(e: &mut Engine, command: &str) -> Result<Option<usize>> {
@@ -64,19 +76,30 @@ pub fn fill(e: &mut Engine, command: &str) -> Result<Option<usize>> {
         "none" => return Ok(Some(0)),
         "github" => {
             let repo = repo(e)?;
-            let args =
-                ["issue", "list", "--repo", &repo, "--state", "open", "--label", &label, "--search", "sort:created-asc", "--limit", "100", "--json", "number,title,url"];
-            let list = github::json(&e.project.root, &args)?;
+            let list = github::json(&e.project.root, &list_args(&e.config, &repo))?;
             let list = list.as_array().ok_or("`gh issue list` gave no list.")?;
             list.iter().map(|t| (format!("{repo}#{}", t["number"]), text(t, "url").into(), text(t, "title").into())).collect()
         }
         _ => {
             let Some(file) = e.project.take_inbox("tickets.json") else {
-                e.once.push(json!({
+                let mine = e.config.only_mine();
+                let (whose, unsure) = if mine {
+                    (
+                        ", that are assigned to the user who is signed in to the MCP server,",
+                        " If you can't tell who that user is, write `[]` to the file, and tell the user why.",
+                    )
+                } else {
+                    ("", "")
+                };
+                let mut action = json!({
                     "do": "list-tickets", "source": source, "project": e.config.get("project"), "label": label,
                     "file": e.project.path("inbox/tickets.json").display().to_string(),
-                    "text": format!("List the open tickets that nobody has started and that have this label, most urgent first, then oldest first. Write them to the file as JSON: [{{\"id\", \"url\", \"title\"}}]. Then run `{command}`.")
-                }));
+                    "text": format!("List the open tickets that nobody has started{whose} and that have this label, most urgent first, then oldest first. Write them to the file as JSON: [{{\"id\", \"url\", \"title\"}}].{unsure} Then run `{command}`.")
+                });
+                if mine {
+                    action["assignee"] = json!("me");
+                }
+                e.once.push(action);
                 return Ok(None);
             };
             let list: Value = serde_json::from_str(&file).map_err(|_| "tickets.json isn't valid JSON.".to_string())?;
@@ -126,17 +149,32 @@ fn add_job(e: &mut Engine, (id, url, title): (String, String, String), line: Opt
 
 /// If a GitHub ticket is still open, and has the label.
 fn look(e: &Engine, id: &str) -> Result<(bool, bool, Value)> {
-    let issue = github::json(&e.project.root, &["issue", "view", &number(e, id)?.to_string(), "--repo", &repo(e)?, "--json", "number,title,url,state,labels"])?;
+    let issue = github::json(&e.project.root, &["issue", "view", &number(e, id)?.to_string(), "--repo", &repo(e)?, "--json", "number,title,url,state,labels,assignees"])?;
     let label = e.config.get("label");
     let has = issue["labels"].as_array().is_some_and(|l| l.iter().any(|l| text(l, "name").eq_ignore_ascii_case(label)));
     Ok((issue["state"] == "OPEN", has, issue))
 }
 
-/// Automatic intake: fills the backlog, and creates jobs for its new tickets that have the label.
+/// The GitHub account that is signed in to `gh`.
+fn login(e: &Engine) -> Result<String> {
+    let why = match github::json(&e.project.root, &["api", "user"]) {
+        Ok(user) if !text(&user, "login").is_empty() => return Ok(text(&user, "login").into()),
+        Ok(_) => "`gh api user` gave no login.".to_string(),
+        Err(why) => why,
+    };
+    fail(format!("Only tickets that are assigned to you count, but GitHub didn't say who is signed in, so none was taken in: {why}"))
+}
+
+/// Automatic intake: fills the backlog, and creates jobs for its new tickets that have the label and, with `assignee: me`,
+/// are assigned to the user.
 pub fn intake(e: &mut Engine) -> Result<()> {
     if e.config.get("source") == "none" {
         return fail("`## Tickets` in .claude/factory.md must name a tool first.");
     }
+    // Before the backlog changes, so that a failure leaves nothing behind.
+    let me = if e.config.only_mine() && e.config.get("source") == "github" { Some(login(e)?) } else { None };
+    let mine =
+        |issue: &Value| me.as_ref().is_none_or(|me| issue["assignees"].as_array().is_some_and(|all| all.iter().any(|a| text(a, "login").eq_ignore_ascii_case(me))));
     let Some(_) = fill(e, "factory intake")? else { return Ok(()) };
     let mut new = 0;
     for line in unchecked(&e.project.backlog()) {
@@ -146,7 +184,7 @@ pub fn intake(e: &mut Engine) -> Result<()> {
         }
         if e.config.get("source") == "github" {
             match look(e, &ticket.0) {
-                Ok((true, true, _)) => {}
+                Ok((true, true, issue)) if mine(&issue) => {}
                 Ok(_) => continue,
                 Err(why) => {
                     e.tell("", format!("Skipped {}: {why}", shown(&ticket.0)));
@@ -230,8 +268,10 @@ pub fn take(e: &mut Engine, count: usize) -> Result<()> {
         started.push(add_job(e, ticket, Some(&line), false)?);
     }
     if started.is_empty() {
-        let label = if e.config.get("source") == "none" { String::new() } else { format!(" It also looked for tickets with the label {}.", e.config.get("label")) };
-        e.tell("", format!("The backlog has nothing to start.{label}"));
+        let mine = if e.config.only_mine() { " that are assigned to you" } else { "" };
+        let looked =
+            if e.config.get("source") == "none" { String::new() } else { format!(" It also looked for tickets with the label {}{mine}.", e.config.get("label")) };
+        e.tell("", format!("The backlog has nothing to start.{looked}"));
     } else {
         e.tell("", format!("Started: {}.", started.join(", ")));
     }

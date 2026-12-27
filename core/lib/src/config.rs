@@ -37,6 +37,7 @@ fn valid(section: &str, key: &str, value: &str) -> bool {
         "base" => valid_branch(value),
         "parallel" => ["1", "2", "3"].contains(&value),
         "source" | "project" | "label" => !value.is_empty(),
+        "assignee" => ["anyone", "me"].contains(&value),
         "update" => ["yes", "no"].contains(&value),
         "intake" => value == "off" || interval(value).is_some(),
         _ => false,
@@ -82,6 +83,7 @@ impl Config {
             ("Tickets", "source", "none"),
             ("Tickets", "project", ""),
             ("Tickets", "label", "software-factory"),
+            ("Tickets", "assignee", "anyone"),
             ("Tickets", "intake", "1h"),
             ("Tickets", "update", "no"),
         ]);
@@ -128,6 +130,11 @@ impl Config {
     /// If ready tickets start by themselves.
     pub fn auto_next(&self) -> bool {
         self.get("next") == "auto"
+    }
+
+    /// If only tickets that are assigned to the user are taken in.
+    pub fn only_mine(&self) -> bool {
+        self.get("assignee") == "me"
     }
 
     pub fn parallel(&self) -> usize {
@@ -301,6 +308,25 @@ mod tests {
         assert!(!Config::parse(&set(&new, "Settings", "next", "ask").unwrap()).auto_next());
         for bad in ["yes", "", "AUTO", "3"] {
             assert!(set(TEXT, "Settings", "next", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn takes_tickets_of_anyone_unless_told() {
+        for text in ["", "## Tickets\n- label: go\n", "## Tickets\n- assignee:\n", "## Tickets\n- assignee: anyone\n", "## Settings\n- assignee: me\n"] {
+            let c = Config::parse(text);
+            assert_eq!((c.get("assignee"), c.only_mine()), ("anyone", false), "{text}");
+            assert!(c.settings.iter().all(|s| s.ignored.is_none()), "{text}");
+        }
+        assert!(Config::parse("## Tickets\n- assignee: me\n").only_mine());
+        let c = Config::parse("## Tickets\n- assignee: octocat\n");
+        assert_eq!((c.get("assignee"), c.find("Tickets", "assignee").unwrap().ignored.as_deref()), ("anyone", Some("octocat")));
+
+        let new = set("## Tickets\n- label: go\n", "Tickets", "assignee", "me").unwrap();
+        assert_eq!(new, "## Tickets\n- label: go\n- assignee: me\n");
+        assert!(!Config::parse(&set(&new, "Tickets", "assignee", "anyone").unwrap()).only_mine());
+        for bad in ["octocat", "@me", "ME", ""] {
+            assert!(set(TEXT, "Tickets", "assignee", bad).is_err(), "{bad}");
         }
     }
 

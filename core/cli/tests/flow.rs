@@ -1380,3 +1380,111 @@ fn a_ticket_that_cannot_start_does_not_stop_the_others() {
     w.run("pause job-b");
     assert_eq!(w.stage("job-a"), "planning", "it tries again");
 }
+
+impl World {
+    /// A project with one labelled issue, number 3, which has these assignees.
+    fn with_assignees(settings: &str, assignees: &[&str]) -> World {
+        let w = World::new(&(CONFIG.to_string() + "\n## Tickets\n\n- source: github\n- label: go\n" + settings));
+        w.run("next");
+        let url = "https://github.com/acme/app/issues/3";
+        let people: Vec<Value> = assignees.iter().map(|a| json!({ "login": a })).collect();
+        w.fake("issue", &json!({ "state": "OPEN", "labels": [{ "name": "go" }], "assignees": people, "url": url, "title": "Fix it" }).to_string());
+        w.fake("issue-api", r#"{"title":"Fix it","author_association":"OWNER","body":"Please."}"#);
+        w
+    }
+
+    /// Lists the issue in the backlog, as if it was taken in earlier.
+    fn in_backlog(&self) {
+        self.write("backlog.md", "# Backlog\n\n- [ ] [acme/app#3](https://github.com/acme/app/issues/3) Fix it\n");
+    }
+
+    /// The calls of `gh` that start with these words, since the last time.
+    fn calls(&self, start: &str) -> Vec<String> {
+        let all = fs::read_to_string(self.dir.join("fake/calls")).unwrap_or_default();
+        self.fake("calls", "");
+        all.lines().filter(|l| l.starts_with(start)).map(str::to_string).collect()
+    }
+
+    fn jobs(&self) -> usize {
+        let board: Value = serde_json::from_str(&fs::read_to_string(self.file("board.json")).unwrap()).unwrap();
+        board["jobs"].as_array().unwrap().len()
+    }
+}
+
+const MINE: &str = "- assignee: me\n";
+
+#[test]
+fn only_with_the_setting_are_tickets_listed_by_assignee() {
+    let w = World::with_assignees(MINE, &["me"]);
+    for command in ["intake", "take", "state"] {
+        w.calls("");
+        let said = w.try_run(command).unwrap();
+        let lists = w.calls("issue list");
+        assert!(lists.len() == 1 && lists[0].ends_with(" --assignee @me"), "{command}: {lists:?}");
+        assert!(command == "intake" || said.contains("assigned to you"), "{command}: {said}");
+    }
+    let w = World::with_assignees("", &[]);
+    w.in_backlog();
+    for command in ["intake", "take", "state"] {
+        let said = w.try_run(command).unwrap();
+        assert!(!said.contains("assigned to you"), "{command}: {said}");
+    }
+    let calls = w.calls("");
+    assert_eq!(calls.iter().filter(|c| c.starts_with("issue list")).count(), 3);
+    assert!(!calls.iter().any(|c| c.contains("--assignee") || c.starts_with("api user")), "{calls:?}");
+    assert_eq!(w.jobs(), 1, "an unassigned ticket counts");
+}
+
+#[test]
+fn intake_takes_only_tickets_of_the_user() {
+    for (assignees, jobs) in [(&["eve", "me"][..], 1), (&["Me"], 1), (&[], 0), (&["eve"], 0), (&["me2"], 0)] {
+        let w = World::with_assignees(MINE, assignees);
+        w.in_backlog();
+        let said = w.run("intake");
+        assert_eq!(w.jobs(), jobs, "{assignees:?}: {said}");
+        assert!(!said.to_string().contains("Skipped"), "{said}");
+    }
+}
+
+#[test]
+fn intake_takes_nothing_if_it_cannot_tell_who_the_user_is() {
+    for (name, answer) in [("no-user", ""), ("user", r#"{"login":""}"#), ("user", "{}")] {
+        let w = World::with_assignees(MINE, &["me"]);
+        w.in_backlog();
+        w.fake("issues", r#"[{"number":4,"title":"Another","url":"https://github.com/acme/app/issues/4"}]"#);
+        w.fake(name, answer);
+        let files = || ["backlog.md", "board.json"].map(|f| fs::read_to_string(w.file(f)).unwrap());
+        let before = files();
+        let why = w.try_run("intake").unwrap_err();
+        assert!(why.contains("who is signed in") && why.contains("`gh api user`"), "{why}");
+        assert_eq!(files(), before);
+    }
+}
+
+#[test]
+fn a_ticket_that_the_user_starts_needs_no_assignee() {
+    let w = World::with_assignees(MINE, &["eve"]);
+    assert_eq!(short(&w.run("add --ticket 3")), ["spawn intake"]);
+    let w = World::with_assignees(MINE, &[]);
+    w.in_backlog();
+    assert_eq!(short(&w.run("take")), ["spawn intake"]);
+}
+
+#[test]
+fn a_session_lists_only_tickets_of_the_user() {
+    let list = |settings: &str| {
+        let w = World::new(&(CONFIG.to_string() + "\n## Tickets\n\n- source: linear\n- label: go\n" + settings));
+        let next = w.run("intake");
+        next["actions"].as_array().unwrap().iter().find(|a| a["do"] == "list-tickets").unwrap().clone()
+    };
+    let mine = list(MINE);
+    let text = mine["text"].as_str().unwrap();
+    assert_eq!(mine["assignee"], "me");
+    assert!(text.contains("assigned to the user who is signed in") && text.contains("write `[]`") && text.ends_with("Then run `factory intake`."), "{text}");
+    let any = list("");
+    assert!(any.get("assignee").is_none(), "{any}");
+    assert_eq!(
+        any["text"],
+        "List the open tickets that nobody has started and that have this label, most urgent first, then oldest first. Write them to the file as JSON: [{\"id\", \"url\", \"title\"}]. Then run `factory intake`."
+    );
+}

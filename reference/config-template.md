@@ -46,6 +46,7 @@ default: the effort that the plugin sets for that agent, if any. -->
 - source: none
 - project:
 - label: software-factory
+- assignee: anyone
 - intake: 1h
 - update: no
 
@@ -53,6 +54,7 @@ default: the effort that the plugin sets for that agent, if any. -->
 source: `none`, `github` (GitHub Issues, through `gh`), or the name of an MCP server connected to Claude Code, such as `linear` or `jira`.
 project: github: owner/repo, or empty for this repo. Otherwise the team, project or board, such as ENG.
 label: automatic intake takes only tickets with this label. A ticket that you send with /factory:run needs none.
+assignee: `anyone` takes any ticket with the label. `me` takes only those that are also assigned to you: the account that is signed in to `gh` or to the MCP server. Tickets without an assignee are then left out. /factory:run ignores this.
 intake: how often to look for them while a factory session is open, such as `15m`, `1h` or `1d`, or `off`.
 update: `yes` lets the factory change tickets: in progress when a job starts, a link to the PR, done when it merges. -->
 

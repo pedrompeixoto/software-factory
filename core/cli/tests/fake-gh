@@ -36,6 +36,7 @@ case "$all" in
   "issue list"*) cat "$FAKE/issues" 2>/dev/null || echo '[]' ;;
   "issue view"*) cat "$FAKE/issue" ;;
   "issue close"*) touch "$FAKE/closed" ;;
+  "api user") [ ! -e "$FAKE/no-user" ] || { echo "Resource not accessible by integration" >&2; exit 1; }; cat "$FAKE/user" 2>/dev/null || echo '{"login":"me"}' ;;
   "run view"*) echo "test failed: 1 != 2" ;;
   "run rerun"*) touch "$FAKE/rerun" ;;
   *"/replies "*) for last; do :; done; comment "$FAKE/inline" "${last#body=@}" discussion_r ",\"in_reply_to_id\":55"; echo "{\"id\":$(cat "$FAKE/id")}" ;;
