@@ -48,7 +48,7 @@ For a failed check, read its `log`: `flaky` if it was a timeout, the network, th
 With the step `judge-base`, a check fails on the base branch after the job was merged, and it didn't fail before. Read its `log`, and choose from only two:
 
 - `flaky`: it was a timeout, the network, the runner, or a test that the job's change can't affect. The program runs it again, once.
-- `caused`: the change broke it, or you can't tell. The program then tells the user, and offers to undo the merge.
+- `caused`: the change broke it, or you can't tell. The program then tells the user, who chooses between a fix and a revert. Never choose for them.
 
 ## Rules
 

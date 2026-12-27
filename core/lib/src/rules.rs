@@ -171,6 +171,8 @@ pub struct Asked<'a> {
     pub broken: bool,
     /// Another job undoes it already.
     pub undone: bool,
+    /// A job that fixes or undoes it is under way.
+    pub mending: bool,
     /// It is itself the revert of another job.
     pub revert: bool,
 }
@@ -183,7 +185,11 @@ pub fn commands(job: &Asked) -> Vec<&'static str> {
         (true, "reviewed" | "watched") => return vec!["review", "watch"],
         (true, _) => return vec![],
         (_, "paused") => return vec!["resume", "stop"],
-        (_, "merged") if job.broken && !job.undone => return vec!["revert"],
+        // The user chooses. A fix that is under way can still turn out to take too long.
+        (_, "merged") if job.broken => {
+            let both = [("fix", !job.mending), ("revert", !job.undone)];
+            return both.into_iter().filter(|(_, can)| *can).map(|(command, _)| command).collect();
+        }
         // Other commits would make it more than a revert. The user stops it instead, and asks for a new one.
         (_, "needs-human") if job.revert => {
             if reason == "pr" {
@@ -493,12 +499,15 @@ mod tests {
     #[test]
     fn commands_of_a_broken_job_and_of_a_revert() {
         let merged = Asked { stage: "merged", broken: true, ..Asked::default() };
-        assert_eq!(commands(&merged), ["revert"]);
-        assert!(commands(&Asked { undone: true, ..merged }).is_empty());
+        assert_eq!(commands(&merged), ["fix", "revert"]);
+        assert_eq!(commands(&Asked { mending: true, ..merged }), ["revert"], "a fix is under way");
+        assert_eq!(commands(&Asked { undone: true, ..merged }), ["fix"], "its revert is merged, and that didn't help");
+        assert!(commands(&Asked { undone: true, mending: true, ..merged }).is_empty(), "its revert waits");
         assert!(commands(&Asked { broken: false, ..merged }).is_empty());
         assert!(commands(&Asked { external: true, ..merged }).is_empty());
         for stage in ACTIVE.iter().chain(&crate::board::RESTING).filter(|s| **s != "merged") {
-            assert!(!commands(&Asked { stage, reason: "pr", ..merged }).contains(&"revert"), "{stage}");
+            let can = commands(&Asked { stage, reason: "pr", ..merged });
+            assert!(!can.contains(&"revert") && !can.contains(&"fix"), "{stage}");
         }
         for (stage, reason, can) in [
             ("needs-human", "pr", "approve pause stop"),

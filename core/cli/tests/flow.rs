@@ -1656,7 +1656,7 @@ fn a_merge_that_breaks_the_base_branch_is_told() {
     let job = w.job("change-a");
     assert_eq!((&job["stage"], &job["broken"], &job["note"]), (&json!("merged"), &json!(true), &json!(format!("CI / test fails on main: {link}"))));
     assert!(w.try_run("state").unwrap().contains("- change-a: broke it. CI / test fails on main"));
-    assert!(w.try_run("rework change-a").unwrap_err().contains("It takes: revert."));
+    assert!(w.try_run("rework change-a").unwrap_err().contains("It takes: fix, revert."));
     assert!(!w.dir.join("fake/rerun").exists());
 
     // It is told once, and the schedule goes on until the branch passes again.
@@ -1901,6 +1901,70 @@ fn a_break_that_someone_cleared_by_hand_stays_cleared() {
 }
 
 #[test]
+fn a_break_that_a_cut_off_left_on_the_board_ends() {
+    let w = World::new(CONFIG);
+    let commit = w.breaks();
+    // The session died before it could save that the job is broken, and then someone ran CI again.
+    w.change_base("change-a", |b| b["status"] = json!("following"));
+    w.ci(&commit, &[ran("test", "SUCCESS")]);
+    w.run("watch");
+    let job = w.job("change-a");
+    assert_eq!((&job["broken"], &job["note"], &w.base("change-a")["status"]), (&json!(false), &Value::Null, &json!("ended")));
+}
+
+#[test]
+fn the_user_can_choose_a_fix() {
+    let w = World::new(&CONFIG.replace("- base: main", "- base: main\n- next: auto"));
+    w.breaks();
+    let id = "fix-main-after-7";
+    w.write("inbox/change-a.md", "Keep the $(touch pwned) name.");
+    w.types("factory:revert", "change-a");
+    assert!(w.try_run("fix change-a").unwrap_err().contains("no sign that the user wants to fix change-a"));
+    w.write("inbox/change-a.md", "Keep the $(touch pwned) name.");
+    w.types("factory:fix", "change-a Keep the $(touch pwned) name.");
+    let next = w.run("fix change-a");
+    assert_eq!(short(&next), ["spawn intake"], "it starts, though no ticket would");
+    assert_eq!((&w.job(id)["fixes"], &w.job(id)["title"], &w.progress(id)["base"]), (&json!("change-a"), &json!("Fix main after #7"), &json!("main")));
+    let request = fs::read_to_string(w.file(&format!("jobs/{id}/request.md"))).unwrap();
+    for part in ["PR #7", "- `CI / test`: https://github.com/acme/app/actions/runs/1/job/4", "base/job-4.log", "don't revert it", "Keep the $(touch pwned) name."] {
+        assert!(request.contains(part), "{part}: {request}");
+    }
+    assert!(!request.contains("lint"), "it passes: {request}");
+    w.types("factory:fix", "change-a");
+    assert!(w.try_run("fix change-a").unwrap_err().contains("It takes: revert."), "one fix at a time");
+
+    // It is a normal job: it needs its reviews.
+    w.intake(id);
+    w.plan(id, "src/a.txt");
+    w.build(id, "fixed");
+    w.review(id, 1, ["PASS"; 3]);
+    w.decide(id, "ESCALATE");
+    assert!(w.try_run("rework fix-main-after-7").unwrap_err().contains("no feedback"));
+    w.approve(id);
+    assert_eq!(w.stage(id), "merged");
+    assert!(w.is_broken("change-a"), "until CI says something else");
+    w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+    assert!(told(&w.run("watch")).contains("main passes again"));
+    assert!(!w.is_broken("change-a") && w.base(id)["status"] == "ended");
+}
+
+#[test]
+fn a_fix_can_be_given_up_for_a_revert() {
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.types("factory:fix", "change-a");
+    w.run("fix change-a");
+    w.types("factory:fix", "change-a");
+    assert!(told(&w.run("stop fix-main-after-7")).contains("/factory:fix change-a makes a new one"));
+    assert!(w.try_run("fix change-a").unwrap_err().contains("no sign"));
+    w.reverts();
+    w.types("factory:fix", "change-a");
+    assert!(w.try_run("fix change-a").is_err(), "its revert waits");
+    w.approve("revert-7");
+    assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "one");
+}
+
+#[test]
 fn a_revert_needs_proof_and_an_approval() {
     let w = World::new(&CONFIG.replace("merge: ask", "merge: auto\n- watch: auto"));
     assert!(w.try_run("revert change-a").unwrap_err().contains("No job has the id"));
@@ -2057,7 +2121,7 @@ fn a_board_without_the_new_fields_still_works() {
     w.until_pr("change-a", "Change a");
     let mut board: Value = serde_json::from_str(&fs::read_to_string(w.file("board.json")).unwrap()).unwrap();
     for job in board["jobs"].as_array_mut().unwrap() {
-        job.as_object_mut().unwrap().retain(|key, _| key != "broken" && key != "revert");
+        job.as_object_mut().unwrap().retain(|key, _| !["broken", "revert", "fixes"].contains(&key.as_str()));
     }
     w.write("board.json", &board.to_string());
     assert_eq!(w.todo(), ["idle"]);

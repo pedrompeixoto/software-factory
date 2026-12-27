@@ -22,6 +22,8 @@ factory answer|rework <job>               with the user's words from .factory/in
 factory pause <job>                       stop its agents now, and keep its work and its place
 factory resume <job>                      go on with a paused job
 factory stop <job>                        end a job for good. Nothing is deleted or closed
+factory fix <job>                         start a job that fixes what a merge broke, with the user's words from .factory/inbox/<job>.md, if
+                                          there are any. The user must have asked, as for approve
 factory revert <job>                      open a PR that undoes a merge which broke the base branch. The user must have asked, as for approve
 factory watch [<job or PR> [stop]]        start or stop a watch, or have all of them look now
 factory review <PR>                       review a PR that the factory didn't open
@@ -86,6 +88,10 @@ fn run(args: &[&str]) -> Result<()> {
         ["resume", job] => go(|e| e.resume(job)),
         ["stop", job] => go(|e| e.stop(job)),
         ["revert", job] => go(|e| follow::revert(e, job)),
+        ["fix", job] => go(|e| {
+            let words = e.project.take_inbox(&format!("{job}.md")).unwrap_or_default();
+            follow::fix(e, job, &words)
+        }),
         ["watch"] => go(watch::check_all),
         ["watch", target] => go(|e| watch::start(e, target)),
         ["watch", target, "stop"] => go(|e| watch::stop(e, target)),

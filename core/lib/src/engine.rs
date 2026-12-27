@@ -1367,11 +1367,12 @@ impl Engine {
             left.push(format!("the ticket {}", clean(ticket)));
         }
         let left = if left.is_empty() { String::new() } else { format!("\nThis stays: {}.", left.join(", ")) };
-        if let Some(other) = job["revert"].as_str() {
-            while project::take_proof(&self.project, "revert", other)? {} // a new revert needs a new command
-        }
-        let again = match job["revert"].as_str() {
-            Some(other) => format!("/factory:revert {other} makes a new one, if that is still needed."),
+        let other = ["revert", "fixes"].into_iter().find_map(|field| Some((if field == "revert" { "revert" } else { "fix" }, job[field].as_str()?)));
+        let again = match other {
+            Some((command, other)) => {
+                while project::take_proof(&self.project, command, other)? {} // a new one needs a new command
+                format!("/factory:{command} {other} makes a new one, if that is still needed.")
+            }
             None => "/factory:run starts the work again, as a new job.".into(),
         };
         self.tell(id, format!("{} is stopped for good. {again}{left}", clean(text(&job, "title"))));
@@ -1436,6 +1437,7 @@ impl Engine {
                 "resume" => self.resume(target),
                 "stop" => self.stop(target),
                 "revert" => follow::revert(self, target),
+                "fix" => follow::fix(self, target, words),
                 "start" => self.need(target, "start").and_then(|_| self.start_auto(target)),
                 "run" => self.add(target, words, None).map(drop),
                 // Older apps don't say how many.

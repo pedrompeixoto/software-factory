@@ -217,7 +217,7 @@ fn ask(p: &Project, command: &str, target: &str, words: &str) -> Result<()> {
     if project::requests(p)?.iter().any(|r| r["command"] == command && r["target"] == target && r["text"] == words) {
         return Ok(());
     }
-    if ["approve", "review", "watch", "revert"].contains(&command) {
+    if ["approve", "review", "watch", "revert", "fix"].contains(&command) {
         project::person_did(p, command, target)?;
     }
     project::request(p, command, target, words)
@@ -576,7 +576,10 @@ mod tests {
         p.change("add", "m", "", &[("title", "M"), ("stage", "merged")]).unwrap();
         assert!(act(name, "revert", "m", "").is_err(), "it broke nothing");
         p.change("set", "m", "", &[("broken", "true")]).unwrap();
-        assert_eq!(load(name).unwrap()["jobs"][1]["commands"], json!(["revert"]));
+        assert_eq!(load(name).unwrap()["jobs"][1]["commands"], json!(["fix", "revert"]));
+        act(name, "fix", "m", "Keep it.").unwrap();
+        assert!(project::requests(&p).unwrap().iter().any(|r| r["command"] == "fix" && r["target"] == "m" && r["text"] == "Keep it."));
+        assert!(project::take_proof(&p, "fix", "m").unwrap());
         act(name, "revert", "m", "").unwrap();
         assert!(project::requests(&p).unwrap().iter().any(|r| r["command"] == "revert" && r["target"] == "m"));
         assert!(!project::take_proof(&p, "approve", "m").unwrap());

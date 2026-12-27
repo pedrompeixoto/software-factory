@@ -47,6 +47,7 @@ The first command downloads the factory's program from this repo's releases to `
 | `/factory:pause <job-id>` | Stops a job's agents now, and keeps its work so far |
 | `/factory:resume <job-id>` | Goes on with a paused job from where it was |
 | `/factory:stop <job-id>` | Ends a job for good, and deletes nothing |
+| `/factory:fix <job-id> [words]` | Starts a job that fixes what a merge [broke on your base branch](#after-a-merge). The words are for the builder |
 | `/factory:revert <job-id>` | Opens a PR that undoes a merge which [broke your base branch](#after-a-merge) |
 | `/factory:watch <job-id or PR>` | Looks after an open PR until it is ready: a job's, or one that the factory didn't open, `#12` or its link. Add `stop` to end it |
 | `/factory:review <PR>` | Reviews an open PR that the factory didn't open, `#12` or its link, and posts the result on it |
@@ -68,7 +69,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 `/factory:app` opens it. It shows the projects in which you have used the factory, one at a time.
 
-- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Revert, Watch and Review do the same as the commands. New job, Start next, Get tickets and Review / watch PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. Start next asks how many jobs to start. Review / watch PR lists the repo's open PRs that the factory didn't open, so that you can choose one. A click counts as your approval, as typing the command does.
+- **Buttons:** Approve, Rework, Answer, Start, Pause, Resume, Stop, Fix, Revert, Watch and Review do the same as the commands. New job, Start next, Get tickets and Review / watch PR do the same as `/factory:run`, `/factory:next`, `/factory:intake`, and `/factory:review` or `/factory:watch`. Start next asks how many jobs to start. Review / watch PR lists the repo's open PRs that the factory didn't open, so that you can choose one. A click counts as your approval, as typing the command does.
 - **Auto start** is a switch at the top. It shows if [ready tickets start by themselves](#starting-tickets-automatically) in this project, and turns that on or off.
 - **Pause and Stop** are in a job's panel, which opens from its card. A paused card shows Resume.
 - **A Claude Code session does the work,** since only it can start agents. If none is connected, your requests wait, and Open a session starts one in a terminal. To connect a session that is open already, type `/factory:connect` in it. A busy session takes a request after its current step. If it hasn't come back after 10 minutes, the app says that no session is connected.
@@ -76,7 +77,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 - **Which model works on a job:** the job's card shows the Claude model and the effort of the agent that works on it now, such as "Opus 5.6 · high effort". That is what the agent really runs with, also if you set nothing. A review can show more than one. Nothing shows until the model is known, which is after the agent's first reply.
 - **Settings** and the Auto start switch change `.claude/factory.md` in your main checkout. Commit the file afterwards.
 - **A job's details** show its files, and under Agents the agent and the Claude model of each step. The model comes from Claude Code's own transcripts on this computer. If it can't be read there, only the agent shows.
-- **A job that broke your base branch** stays at the top of "Done" until that branch passes again, with the check that failed and a Revert button. See [After a merge](#after-a-merge).
+- **A job that broke your base branch** stays at the top of "Done" until that branch passes again, with the check that failed, and the buttons Fix and Revert. See [After a merge](#after-a-merge).
 - **It notifies you when a job needs you or broke your base branch,** in any project on its list. This works only while the app is open, also when it is minimized. macOS asks for your permission first. To turn it off, use the notification settings of your system.
 - **It opens no port, and loads nothing from the network,** with one exception: when you open the Review / watch PR dialog, it asks GitHub for the repo's open PRs, through your own `gh`. Links open in your browser.
 - **It is optional.** Every command works without it. On Linux it needs WebKitGTK, such as `sudo apt install libwebkit2gtk-4.1-0`.
@@ -96,7 +97,7 @@ List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github
 - src/payments/**
 ```
 
-- **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command. The same goes for `/factory:revert`.
+- **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command. The same goes for `/factory:revert` and `/factory:fix`.
 - **Hooks also run in your other projects,** where they do nothing. In a project with a factory, they stop changes to the factory's own files, force-pushes to its branches, and `gh pr merge` for its PRs.
 - **This isn't a wall.** Agents run commands as you, so one that is out to get around the program could. For a real wall, turn on [branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) for your base branch.
 
@@ -169,13 +170,22 @@ To hold one ticket back, pause its job. Closing the ticket, removing its label o
 
 ## After a merge
 
-After the factory merges a job, it follows the CI of that commit on your base branch. If CI passes, or there is none, you hear nothing. If the merge seems to have broken the branch, you hear which check failed, with its link.
+After the factory merges a job, it follows the CI of that commit on your base branch. If CI passes, or there is none, you hear nothing. If the merge seems to have broken the branch, you hear which check failed, with its link, and you choose: [fix it](#fixing-what-it-broke) or [undo the merge](#undoing-a-merge). The factory never does either by itself.
 
 - **It looks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. In a new session, the next factory command except `board` and `init` picks it up again. If CI isn't done after 2 hours, it tells you so and stops.
 - **It follows only what the factory merged,** and not a PR that you merged on GitHub or that waited in a merge queue. It looks at every check of a push to that commit, also those of other services, but not at nightly runs.
 - **A check that failed before the merge doesn't count.** It looks at up to 10 commits before it. If the run before was canceled, nobody can tell which merge did it: you hear of the check, and nothing else happens.
 - **A check that looks flaky runs again once.** That works only for GitHub Actions. If it fails again, the merge is blamed. The rerun repeats every failed job of that workflow run and the jobs that depend on them, also one that deploys.
 - **While the branch is broken, no ticket starts by itself.** With [`next: auto`](#starting-tickets-automatically), ready tickets wait. Jobs that are under way go on, and `/factory:next` still starts one. The wait ends by itself once the failed checks pass on a newer commit, or all checks of the newest commit pass. A newest commit for which your CI skips the failed check, such as one that changes only docs, can end it too early. To notice when the branch passes, it goes on looking every 5 minutes, also after the 2 hours, which uses some of your Claude usage.
+
+### Fixing what it broke
+
+`/factory:fix <job-id>`, or Fix in the app, starts a new job that makes the failed checks pass again and keeps what the merge was for.
+
+- **It is a normal job.** It gets the failed checks and their logs, and is planned, built and reviewed. All rules of a merge apply, so with `merge: auto` a low-risk fix can merge without you.
+- **You can tell the builder more:** `/factory:fix <job-id> Keep the old name`.
+- **It takes longer than a revert,** and the branch stays broken meanwhile. You can still ask for the revert. Then stop the fix, or it goes on.
+- **One at a time.** If the fix is merged and the branch is still broken, you can start another one.
 
 ### Undoing a merge
 

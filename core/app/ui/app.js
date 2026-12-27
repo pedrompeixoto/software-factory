@@ -292,7 +292,12 @@ function card(job) {
   }
   node.append(el('div', { className: 'meta' }, tags(job), age(job)))
   if (broken) {
-    node.append(el('div', { className: 'why', textContent: brokenNote(job).what }), links(job, true) ?? '')
+    node.append(el('div', { className: 'why', textContent: brokenNote(job).what }))
+    for (const [key, what] of [['fixes', 'Its fix'], ['revert', 'Its revert']]) {
+      const other = jobs.find((j) => j[key] === job.id && !['merged', 'stopped'].includes(j.stage))
+      if (other) node.append(el('div', { className: 'sub', textContent: `${what} is under way: ${other.title || other.id}` }))
+    }
+    node.append(links(job, true) ?? '')
     const actions = buttons(job)
     if (actions.length) node.append(el('div', { className: 'actions' }, ...actions))
     return node
@@ -411,7 +416,8 @@ const DO = {
   pause: { name: 'Pause', title: 'Pause this job?', ok: 'Pause', text: 'Its agents are stopped now. Its work so far stays, and you can resume it later.' },
   resume: { name: 'Resume', main: true, title: 'Resume this job?', ok: 'Resume', text: 'It goes back to where it was. Work that was cut off runs again when a slot is free.' },
   stop: { name: 'Stop', title: 'Stop this job for good?', ok: 'Stop for good', careful: true, text: 'This is final: the job can’t be resumed. Its worktree, branch, PR and ticket stay as they are.' },
-  revert: { name: 'Revert', main: true, title: 'Undo this merge?', ok: 'Open a revert PR', text: 'This opens a PR that undoes the merge. Nothing merges until you approve that PR.' },
+  fix: { name: 'Fix', title: 'Fix what this merge broke?', ok: 'Start a fix', text: 'This starts a new job that repairs the base branch and keeps the change. It is planned, built and reviewed like any other job, so it takes longer than a revert.', words: 'What the builder should know (optional)' },
+  revert: { name: 'Revert', title: 'Undo this merge?', ok: 'Open a revert PR', text: 'This opens a PR that undoes the merge. Nothing merges until you approve that PR.' },
   review: { name: 'Review again', title: 'Review this PR?', ok: 'Review', text: 'This may run its code on this computer. The result is posted on the PR from your account.' },
 }
 

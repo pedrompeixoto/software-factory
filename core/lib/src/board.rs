@@ -43,6 +43,11 @@ pub fn undone_by<'a>(board: &'a Value, id: &str) -> Option<&'a Value> {
     jobs(board).iter().find(|j| j["revert"] == id && j["stage"] != "stopped")
 }
 
+/// If a job that fixes or undoes another one is under way.
+fn mending(board: &Value, id: &str) -> bool {
+    jobs(board).iter().any(|j| (j["fixes"] == id || j["revert"] == id) && !["merged", "stopped"].contains(&text(j, "stage")))
+}
+
 /// The commands that a job takes now.
 pub fn commands(board: &Value, job: &Value) -> Vec<&'static str> {
     rules::commands(&rules::Asked {
@@ -53,6 +58,7 @@ pub fn commands(board: &Value, job: &Value) -> Vec<&'static str> {
         auto: job["auto"] == true,
         broken: job["broken"] == true,
         undone: undone_by(board, text(job, "id")).is_some(),
+        mending: mending(board, text(job, "id")),
         revert: job["revert"].is_string(),
     })
 }
@@ -77,8 +83,8 @@ fn field(name: &str, value: &str) -> Result<Value> {
         "branch" | "builder" | "backlog" | "waitsFor" | "note" | "pr" => Ok(or_null(value)),
         "reason" if ["null", "input", "review", "pr", "problem"].contains(&value) => Ok(or_null(value)),
         "reason" => fail(format!("Unknown reason: {}.", shown(value))),
-        "revert" if value == "null" || valid_id(value) => Ok(or_null(value)),
-        "revert" => fail("The field revert must be null or the id of a job."),
+        "revert" | "fixes" if value == "null" || valid_id(value) => Ok(or_null(value)),
+        "revert" | "fixes" => fail(format!("The field {name} must be null or the id of a job.")),
         "auto" | "external" | "broken" => match value {
             "true" => Ok(json!(true)),
             "false" => Ok(json!(false)),
@@ -159,7 +165,7 @@ pub fn apply(board: &mut Value, change: &Change) -> Result<Option<i64>> {
         let mut job = json!({
             "id": id, "title": null, "stage": "queued", "branch": format!("factory/{id}"), "slot": null,
             "builder": null, "backlog": null, "auto": false, "external": false, "ticket": null, "waitsFor": null,
-            "rounds": [], "reason": null, "note": null, "pr": null, "watch": null, "broken": false, "revert": null, "updated": now
+            "rounds": [], "reason": null, "note": null, "pr": null, "watch": null, "broken": false, "revert": null, "fixes": null, "updated": now
         });
         set_fields(&mut job)?;
         jobs.push(job);
@@ -315,6 +321,7 @@ mod tests {
             ("set", "a", "", &[("watch", "soon")]),
             ("set", "a", "", &[("broken", "null")]),
             ("set", "a", "", &[("revert", "Not an id")]),
+            ("set", "a", "", &[("fixes", "Not an id")]),
             ("set", "a", "", &[("ticket", "{\"id\":\"1\"}")]),
             ("set", "x", "", &[("note", "1")]),
             ("verdict", "a", "", &[("code", "pass")]),
@@ -333,14 +340,18 @@ mod tests {
         let of = |b: &Value, id: &str| commands(b, job(b, id).unwrap());
         assert!(of(&b, "a").is_empty());
         change(&mut b, "set", "a", "", &[("broken", "true")]).unwrap();
+        assert_eq!(of(&b, "a"), ["fix", "revert"]);
+        change(&mut b, "add", "f", "", &[("title", "F"), ("fixes", "a")]).unwrap();
         assert_eq!(of(&b, "a"), ["revert"]);
+        change(&mut b, "stop", "f", "merged", &[]).unwrap();
+        assert_eq!(of(&b, "a"), ["fix", "revert"], "the fix didn't help");
         change(&mut b, "add", "r", "", &[("title", "R"), ("stage", "needs-human"), ("reason", "pr"), ("revert", "a")]).unwrap();
         assert!(of(&b, "a").is_empty());
         assert_eq!(of(&b, "r"), ["approve", "pause", "stop"]);
         change(&mut b, "stop", "r", "paused", &[]).unwrap();
         assert!(of(&b, "a").is_empty());
         change(&mut b, "stop", "r", "stopped", &[]).unwrap();
-        assert_eq!(of(&b, "a"), ["revert"]);
+        assert_eq!(of(&b, "a"), ["fix", "revert"]);
         // A job of an older version has neither field.
         let old = parse(r#"{ "jobs": [{ "id": "a", "stage": "merged" }, { "id": "b", "stage": "needs-human", "reason": "pr" }] }"#).unwrap();
         assert!(of(&old, "a").is_empty());

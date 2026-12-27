@@ -43,6 +43,11 @@ fn typed(project: &Project, event: &Value) {
     let command = match event["command_name"].as_str() {
         Some("factory:approve") => "approve",
         Some("factory:revert") => "revert",
+        // What follows the job is for the builder.
+        Some("factory:fix") => {
+            let _ = project::person_did(project, "fix", args.split_whitespace().next().unwrap_or(""));
+            return;
+        }
         Some("factory:watch") if !args.is_empty() => "watch",
         Some("factory:review") => "review",
         _ => return,
@@ -219,6 +224,11 @@ mod tests {
         assert!(!project::take_proof(&p, "approve", "a").unwrap());
         assert!(project::take_proof(&p, "revert", "a").unwrap());
         assert!(!project::take_proof(&p, "revert", "a").unwrap(), "it counts only once");
+        event(json!({ "command_name": "factory:fix", "command_args": "a Keep the\nold name.", "agent_id": "x" }));
+        assert!(!project::take_proof(&p, "fix", "a").unwrap());
+        event(json!({ "command_name": "factory:fix", "command_args": "a Keep the\nold name." }));
+        assert!(!project::take_proof(&p, "revert", "a").unwrap());
+        assert!(project::take_proof(&p, "fix", "a").unwrap());
         std::fs::remove_dir_all(p.root).unwrap();
     }
 }
