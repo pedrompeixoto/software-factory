@@ -763,7 +763,8 @@ function stepItems(text) {
     const step = JSON.parse(line)
     const date = new Date(step.time)
     const at = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    return el('li', {}, el('span', { className: 'at', title: date.toLocaleString(), textContent: at }), ' ', ...stepParts(step, 'done'))
+    return el('li', {}, el('span', { className: 'at', title: date.toLocaleString(), textContent: at }), ' ', ...stepParts(step, 'done'),
+      step.command ? el('code', { className: 'command', textContent: step.command }) : null)
   })
 }
 
