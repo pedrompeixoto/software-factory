@@ -84,7 +84,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 ## What stops a merge
 
-The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, and no protected path changed. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
+The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, no protected path changed, and the job had no conflicts that were resolved after you approved it. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
 
 There is one exception: a [revert](#undoing-a-merge) that you asked for. No reviewer or approver looks at it, so it needs no passes. It never merges without your approval, also with `merge: auto`. With it, it merges only if its branch has nothing but the revert that the program made and clean merges of your base branch, and all other rules hold: your base branch is merged in, and the checks passed for exactly the commit that is the PR's head.
 
@@ -100,6 +100,15 @@ List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github
 - **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command. The same goes for `/factory:revert` and `/factory:fix`.
 - **Hooks also run in your other projects,** where they do nothing. In a project with a factory, they stop changes to the factory's own files, force-pushes to its branches, and `gh pr merge` for its PRs.
 - **This isn't a wall.** Agents run commands as you, so one that is out to get around the program could. For a real wall, turn on [branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) for your base branch.
+
+### Conflicts with the base branch
+
+If a job has conflicts with your base branch when it is about to be approved or merged, it goes back to the builder by itself, once for each new state of the base branch. Only a [revert](#undoing-a-merge) doesn't: it stops for you.
+
+- **The result is reviewed like new code:** the checks and all three reviews run again. These rounds don't count as fix rounds.
+- **An earlier approval doesn't cover it.** If you had approved the job, it needs your approval again, also with `merge: auto`.
+- **It waits for you** if the builder can't resolve the conflicts, or if you have to choose between two behaviors. The job then shows the reason and the files, with the full text under Conflict in the app, and its branch is as it was before. `/factory:rework` tells the builder what to do.
+- **Work that was dropped** is kept in a local branch, `factory-dropped/<job-id>-<n>`.
 
 ## Tickets
 
@@ -195,7 +204,7 @@ After the factory merges a job, it follows the CI of that commit on your base br
 - **It starts only when you ask for it, and merges only after you approve it,** with `/factory:approve` or in the app, also with `merge: auto`. Then the factory merges your base branch in, runs your checks, and merges it.
 - **No reviewer looks at it.** If its branch gets any other commit, the factory doesn't merge it. You still can, on GitHub.
 - **You can't rework or watch it,** since a fix would make it more than a revert. Stop it, and ask for a new one.
-- **If later commits changed the same lines,** it can't be undone automatically. Then it says so and opens nothing.
+- **If later commits changed the same lines,** it can't be undone automatically. Then it says so and opens nothing. If that happens while its PR is open, it stops when you approve it.
 - **The ticket and the backlog stay as they are.** Start the work again with `/factory:run`.
 
 ## Watching a PR

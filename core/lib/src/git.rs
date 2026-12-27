@@ -5,6 +5,9 @@ use crate::run::Output;
 use crate::{Result, fail};
 use std::path::Path;
 
+/// Before the arguments of a command that must run no hooks.
+pub const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
+
 pub fn run(dir: &Path, args: &[&str]) -> Result<Output> {
     let limit = if args.iter().any(|a| ["fetch", "push", "ls-remote"].contains(a)) { 120 } else { 60 };
     crate::run::run("git", args, dir, limit, None)
@@ -59,15 +62,40 @@ pub fn changed(dir: &Path, from: &str, to: &str) -> Result<Vec<String>> {
     Ok(text.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
 }
 
-/// Merges a branch of the remote. `false` means conflicts, and then nothing has changed.
-pub fn merge(dir: &Path, from: &str) -> Result<bool> {
+/// Merges a branch of the remote. It returns the paths in conflict, and if there are any, nothing has changed.
+pub fn merge(dir: &Path, from: &str) -> Result<Vec<String>> {
     let done = run(dir, &["merge", "--no-edit", "--no-gpg-sign", from])?;
     if done.ok() {
-        return Ok(true);
+        return Ok(vec![]);
     }
-    let conflict = !out(dir, &["ls-files", "--unmerged"])?.is_empty();
+    // Each path is there up to three times, one after the other.
+    let text = out(dir, &["ls-files", "--unmerged", "-z"])?;
+    let mut paths: Vec<String> = text.split('\0').filter_map(|l| l.split_once('\t')).map(|(_, path)| path.to_string()).collect();
+    paths.dedup();
     let _ = run(dir, &["merge", "--abort"]);
-    if conflict { Ok(false) } else { fail(format!("`git merge` failed: {}", done.reason())) }
+    if paths.is_empty() { fail(format!("`git merge` failed: {}", done.reason())) } else { Ok(paths) }
+}
+
+pub fn merging(dir: &Path) -> Result<bool> {
+    yes(dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+}
+
+/// Takes a worktree back to a commit, with no merge in progress. What it had since then stays in a new local branch,
+/// whose name is returned. It runs no hooks.
+pub fn set_aside(dir: &Path, id: &str, to: &str, message: &str) -> Result<Option<String>> {
+    let git = |args: &[&str]| out(dir, &[&NO_HOOKS, args].concat());
+    if merging(dir)? || !clean(dir)? {
+        git(&["add", "-A"])?;
+        git(&["commit", "-q", "--no-verify", "--no-gpg-sign", "--allow-empty", "-m", message])?;
+    }
+    if head(dir)? == to {
+        return Ok(None);
+    }
+    let n = (1..1000).find(|n| yes(dir, &["show-ref", "-q", "--verify", &format!("refs/heads/factory-dropped/{id}-{n}")]).is_ok_and(|there| !there));
+    let branch = format!("factory-dropped/{id}-{}", n.ok_or("Too many dropped fixes.")?);
+    git(&["branch", &branch, "HEAD"])?;
+    git(&["reset", "-q", "--hard", to])?;
+    Ok(Some(branch))
 }
 
 /// If every commit of the branch since `from` is one of `mine`, or a clean merge of the base branch.
