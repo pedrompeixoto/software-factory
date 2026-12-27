@@ -1532,3 +1532,316 @@ fn a_session_lists_only_tickets_of_the_user() {
         "List the open tickets that nobody has started and that have this label, most urgent first, then oldest first. Write them to the file as JSON: [{\"id\", \"url\", \"title\"}]. Then run `factory intake`."
     );
 }
+
+const AUTO: &str = "# X\n\n## Settings\n\n- merge: auto\n- base: main\n\n## Setup\n\nNone.\n\n## Checks\n\n- `true`\n";
+
+impl World {
+    /// Another clone changes the file of the job on `main`.
+    fn base_moves(&self, words: &str) {
+        self.sh(&format!(
+            "[ -e other ] || git clone -q fake/repo.git other; cd other && git pull -q && echo {words} > src/a.txt && git commit -qam 'Change it too' && git push -q origin main"
+        ));
+    }
+
+    fn git(&self, id: &str, args: &str) -> String {
+        self.sh(&format!("git -C {} {args}", self.worktree(id)))
+    }
+
+    fn merging(&self, id: &str) -> bool {
+        self.command("git")
+            .args(["-C", &self.dir.join(self.worktree(id)).display().to_string(), "rev-parse", "-q", "--verify", "MERGE_HEAD"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    }
+
+    /// What the builder does with a conflict, up to the commit.
+    fn resolve(&self, id: &str, words: &str) {
+        self.sh(&format!("cd {} && ! git merge -q origin/main >/dev/null && echo {words} > src/a.txt && git add -A && git commit -qm 'Merge main'", self.worktree(id)));
+    }
+
+    /// The builder has the conflict, after three passes. It returns the branch's commit.
+    fn until_conflict(&self, id: &str) -> String {
+        self.until_review(id, "Change a");
+        self.base_moves("theirs");
+        self.review(id, 1, ["PASS"; 3]);
+        assert_eq!((self.stage(id), &self.progress(id)["fix"]), ("building".into(), &json!("conflict")));
+        self.git(id, "rev-parse HEAD")
+    }
+
+    fn note(&self, id: &str) -> String {
+        let job = self.job(id);
+        assert_eq!((&job["stage"], &job["reason"]), (&json!("needs-human"), &json!("pr")), "{job}");
+        job["note"].as_str().unwrap().into()
+    }
+
+    /// The branch is as it was before the try.
+    fn is_back(&self, id: &str, head: &str) {
+        assert_eq!((self.git(id, "rev-parse HEAD").as_str(), self.git(id, "status --porcelain").as_str()), (head, ""));
+        assert!(!self.merging(id));
+        assert_eq!(self.git(id, "branch --show-current"), format!("factory/{id}"));
+    }
+
+    fn approve(&self, id: &str) -> Value {
+        self.types("factory:approve", id);
+        self.run(&format!("approve {id}"))
+    }
+}
+
+fn told(next: &Value) -> Vec<&str> {
+    next["actions"].as_array().unwrap().iter().filter(|a| a["do"] == "tell").map(|a| a["text"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn a_conflict_goes_to_the_builder_and_is_reviewed_again() {
+    let w = World::new(AUTO);
+    let id = "change-a";
+    let old = w.until_conflict(id);
+    let next = w.run("next");
+    assert_eq!((short(&next), told(&next).len()), (vec!["spawn build".to_string()], 0));
+    assert!(next.to_string().contains("FIX: ") && next.to_string().contains("change-a/conflict.md"), "{next}");
+    let page = fs::read_to_string(w.file("jobs/change-a/conflict.md")).unwrap();
+    assert!(page.contains("- `src/a.txt`\n") && page.contains(&w.sh("git -C fake/repo.git rev-parse main")), "{page}");
+    assert!(!w.merging(id) && w.sh("cat fake/calls 2>/dev/null || true").is_empty(), "nothing is published yet");
+
+    w.resolve(id, "both");
+    let next = w.run("done change-a build");
+    assert_eq!((short(&next), told(&next).len()), (["spawn review-ui-ux", "spawn review-security", "spawn review-code"].map(String::from).to_vec(), 0));
+    assert_eq!(w.job(id)["rounds"].as_array().unwrap().len(), 2);
+    assert!(!w.file("jobs/change-a/conflict.md").exists());
+    w.git(id, &format!("merge-base --is-ancestor {old} HEAD"));
+    w.review(id, 2, ["PASS"; 3]);
+    assert_eq!(w.todo(), ["spawn approve"]);
+    w.decide(id, "APPROVE");
+    assert_eq!(w.todo(), ["run checks"]);
+    w.run("done change-a checks pass");
+    assert_eq!((w.stage(id), w.sh("git -C fake/repo.git show main:src/a.txt")), ("merged".into(), "both".into()));
+}
+
+#[test]
+fn a_conflict_that_needs_a_choice_waits_for_the_user() {
+    let w = World::new(AUTO);
+    let id = "change-a";
+    let old = w.until_conflict(id);
+    let page = fs::read_to_string(w.file("jobs/change-a/conflict.md")).unwrap();
+    w.write("jobs/change-a/conflict.md", &format!("{page}\n## Not resolved\n\nChoose between red and blue.\n"));
+    w.run("done change-a build");
+    let note = w.note(id);
+    assert!(note.contains("Files: src/a.txt.") && note.contains("red and blue") && !note.contains("factory-dropped"), "{note}");
+    w.is_back(id, &old);
+
+    // The same conflict isn't tried again. The next one is.
+    let next = w.approve(id);
+    assert_eq!(short(&next), ["idle"], "{next}");
+    let note = w.note(id);
+    assert!(note.contains("src/a.txt") && note.contains("red and blue"), "{note}");
+    w.base_moves("newer");
+    let next = w.approve(id);
+    assert_eq!(short(&next), ["spawn build"], "{next}");
+    assert!(!fs::read_to_string(w.file("jobs/change-a/conflict.md")).unwrap().contains("red and blue"));
+}
+
+#[test]
+fn a_rework_after_a_failed_try_closes_the_conflict() {
+    let w = World::new(AUTO);
+    let id = "change-a";
+    w.until_conflict(id);
+    w.write("jobs/change-a/conflict.md", "## Files\n\n- `src/a.txt`\n\n## Not resolved\n\nRed or blue?\n");
+    w.run("done change-a build");
+    w.write("inbox/change-a.md", "Blue.");
+    let next = w.run("rework change-a");
+    assert!(next.to_string().contains("feedback.md") && w.file("jobs/change-a/conflict.md").exists(), "{next}");
+    w.resolve(id, "blue");
+    w.run("done change-a build");
+    assert!(!w.file("jobs/change-a/conflict.md").exists());
+    w.review(id, 1, ["PASS"; 3]);
+    w.decide(id, "APPROVE");
+    w.run("done change-a checks pass");
+    assert_eq!((w.stage(id), w.sh("git -C fake/repo.git show main:src/a.txt")), ("merged".into(), "blue".into()));
+}
+
+#[test]
+fn a_merge_that_was_left_is_taken_back() {
+    // Half merged: the builder gets a second run, as for other work that isn't committed.
+    let w = World::new(AUTO);
+    let id = "change-a";
+    let old = w.until_conflict(id);
+    w.sh(&format!("cd {} && ! git merge -q origin/main >/dev/null", w.worktree(id)));
+    let next = w.run("done change-a build");
+    assert!(next.to_string().contains("AGAIN") && next.to_string().contains("conflict.md"), "{next}");
+    w.run("done change-a build");
+    let note = w.note(id);
+    assert!(note.contains("src/a.txt") && note.contains("factory-dropped/change-a-1") && note.contains("isn't committed"), "{note}");
+    w.is_back(id, &old);
+    assert!(w.sh("git -C app show factory-dropped/change-a-1:src/a.txt").contains("theirs"));
+
+    // Resolved as it was, so the worktree is clean, but the merge isn't committed.
+    let w = World::new(AUTO);
+    let old = w.until_conflict(id);
+    w.sh(&format!("cd {} && ! git merge -q origin/main >/dev/null && git checkout -q --ours src/a.txt && git add -A", w.worktree(id)));
+    assert_eq!((w.git(id, "status --porcelain").as_str(), w.merging(id)), ("", true));
+    w.run("done change-a build");
+    assert!(w.note(id).contains("didn't finish the merge"));
+    w.is_back(id, &old);
+
+    // Other work, but no merge.
+    let w = World::new(AUTO);
+    let old = w.until_conflict(id);
+    w.commit(&w.worktree(id), "src/b.txt", "extra");
+    w.run("done change-a build");
+    assert!(w.note(id).contains("factory-dropped/change-a-1"));
+    w.is_back(id, &old);
+    assert_eq!(w.sh("git -C app show factory-dropped/change-a-1:src/b.txt"), "extra");
+    assert_eq!(w.sh("git -C fake/repo.git rev-parse factory/change-a"), old, "only what was reviewed is published");
+
+    // The branch was made anew on top of the base.
+    let w = World::new(AUTO);
+    let old = w.until_conflict(id);
+    w.git(id, "reset -q --hard origin/main");
+    w.commit(&w.worktree(id), "src/a.txt", "both");
+    w.run("done change-a build");
+    assert!(w.note(id).contains("took commits out"));
+    w.is_back(id, &old);
+}
+
+#[test]
+fn a_conflict_on_another_branch_resets_nothing() {
+    let w = World::new(AUTO);
+    let id = "change-a";
+    w.until_conflict(id);
+    w.git(id, "checkout -q -b mine");
+    w.commit(&w.worktree(id), "src/b.txt", "extra");
+    let head = w.git(id, "rev-parse HEAD");
+    w.run("done change-a build");
+    assert_eq!(w.note(id).matches("another branch").count(), 1);
+    assert_eq!((w.git(id, "rev-parse HEAD"), w.git(id, "branch --show-current")), (head, "mine".into()));
+    assert_eq!(w.sh("git -C fake/repo.git branch --list 'factory/*'"), "", "work that nobody reviewed isn't published");
+    w.approve(id);
+    assert!(w.note(id).contains("another branch"));
+    assert_eq!(w.sh("git -C fake/repo.git branch --list 'factory/*'"), "", "an approval doesn't publish it either");
+    // Not even the user's approval merges it, once it is on the job's branch.
+    w.git(id, "checkout -q -B factory/change-a");
+    w.sh(&format!("cd {} && ! git merge -q origin/main >/dev/null && echo both > src/a.txt && git add -A && git commit -qm m", w.worktree(id)));
+    w.approve(id);
+    w.run("done change-a checks pass");
+    assert!(w.note(id).contains("commit that was reviewed"));
+    assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "theirs");
+}
+
+#[test]
+fn an_approval_from_before_a_conflict_does_not_count() {
+    let w = World::new(AUTO);
+    let id = "change-a";
+    w.until_pr(id, "Change a");
+    w.base_moves("theirs");
+    let next = w.approve(id);
+    assert_eq!(short(&next), ["spawn build"]);
+    assert!(told(&next).len() == 1 && told(&next)[0].contains("your approval again"), "{next}");
+    w.resolve(id, "both");
+    w.run("done change-a build");
+    w.review(id, 2, ["PASS"; 3]);
+    w.types("factory:approve", id); // too early: it isn't about code that waits for the user
+    w.decide(id, "APPROVE");
+    assert!(w.try_run("approve change-a").unwrap_err().contains("no sign that the user approved"));
+    let note = w.note(id);
+    assert!(note.contains("Ready to merge") && note.contains("after you approved it"), "{note}");
+    assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "theirs");
+    assert_eq!(short(&w.approve(id)), ["run checks"]);
+    w.run("done change-a checks pass");
+    assert_eq!((w.stage(id), w.sh("git -C fake/repo.git show main:src/a.txt")), ("merged".into(), "both".into()));
+}
+
+#[test]
+fn a_conflict_round_is_no_fix_round() {
+    let w = World::new(AUTO);
+    let id = "change-a";
+    w.until_conflict(id);
+    w.resolve(id, "both");
+    w.run("done change-a build");
+    for (round, words) in [(2, "three"), (3, "four")] {
+        w.review(id, round, ["PASS", "PASS", "CHANGES"]);
+        assert_eq!(w.stage(id), "building", "round {round}");
+        w.build(id, words);
+    }
+    w.review(id, 4, ["PASS", "PASS", "CHANGES"]);
+    assert_eq!((w.stage(id), &w.job(id)["reason"]), ("needs-human".into(), &json!("review")));
+
+    // The third round was the last one, so the resolved code gets no fix.
+    let w = World::new(AUTO);
+    w.until_review(id, "Change a");
+    for (round, words) in [(1, "three"), (2, "four")] {
+        w.review(id, round, ["PASS", "PASS", "CHANGES"]);
+        w.build(id, words);
+    }
+    w.base_moves("theirs");
+    w.review(id, 3, ["PASS"; 3]);
+    w.resolve(id, "both");
+    w.run("done change-a build");
+    w.review(id, 4, ["PASS", "PASS", "CHANGES"]);
+    assert_eq!((w.stage(id), &w.job(id)["reason"]), ("needs-human".into(), &json!("review")));
+    // A rework starts to count again.
+    w.write("inbox/change-a.md", "Again.");
+    w.run("rework change-a");
+    assert_eq!(w.progress(id)["conflict_rounds"], 0);
+}
+
+#[test]
+fn a_conflict_waits_for_a_job_with_the_same_files() {
+    let w = World::new(CONFIG);
+    let id = "change-a";
+    w.until_pr(id, "Change a");
+    w.until_build("change-b", "Change b", "src/a.txt");
+    w.base_moves("theirs");
+    w.approve(id);
+    assert_eq!((w.stage(id), &w.job(id)["waitsFor"]), ("queued".into(), &json!("change-b")));
+    w.run("next");
+    assert_eq!(w.stage(id), "queued");
+    let next = w.run("pause change-b");
+    assert_eq!(short(&next), ["spawn build"]);
+    assert!(next.to_string().contains("conflict.md"), "{next}");
+    assert_eq!(w.stage(id), "building");
+}
+
+#[test]
+fn a_conflict_names_its_files_whole() {
+    let w = World::new(AUTO);
+    let id = "change-a";
+    let change = |dir: &str, words: &str| {
+        w.sh(&format!("cd {dir} && for f in 'src/a.txt' 'src/b c.txt' 'src/d\"e.txt' 'src/é.txt'; do echo {words} > \"$f\"; done; git add -A && git commit -qm x"))
+    };
+    w.until_build(id, "Change a", "src/a.txt");
+    change(&w.worktree(id), "mine");
+    w.build(id, "two");
+    w.sh("git clone -q fake/repo.git other");
+    change("other", "theirs");
+    w.sh("cd other && git push -q origin main");
+    w.review(id, 1, ["PASS"; 3]);
+    let page = fs::read_to_string(w.file("jobs/change-a/conflict.md")).unwrap();
+    for file in ["src/a.txt", "src/b c.txt", "src/d\"e.txt", "src/é.txt"] {
+        assert_eq!(page.matches(&format!("- `{file}`\n")).count(), 1, "{page}");
+    }
+    w.run("done change-a build");
+    assert!(w.note(id).contains("Files: src/a.txt, src/b c.txt, src/d\"e.txt, and more."), "{}", w.note(id));
+}
+
+#[test]
+fn a_watch_says_that_a_new_approval_is_needed() {
+    let w = World::new(&AUTO.replace("- base: main", "- base: main\n- watch: auto"));
+    let id = "change-a";
+    w.fake("checks", &check("pass"));
+    w.until_review(id, "Change a");
+    w.review(id, 1, ["PASS"; 3]);
+    w.decide(id, "ESCALATE");
+    w.run("next");
+    w.base_moves("theirs");
+    w.approve(id);
+    w.resolve(id, "both");
+    w.run("done change-a build");
+    w.review(id, 2, ["PASS"; 3]);
+    w.decide(id, "APPROVE");
+    w.run("next");
+    let next = w.run("watch change-a");
+    assert!(told(&next).iter().any(|t| t.contains("didn't merge by itself: Its conflicts were resolved after you approved it")), "{next}");
+    assert_eq!((w.stage(id), w.sh("git -C fake/repo.git show main:src/a.txt")), ("needs-human".into(), "theirs".into()));
+}

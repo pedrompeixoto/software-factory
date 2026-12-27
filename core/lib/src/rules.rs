@@ -66,7 +66,13 @@ pub fn verdict(first_line: Option<&str>) -> Option<Verdict> {
     }
 }
 
-/// Only for a round in which all three reviewers gave a verdict.
+/// If the factory resolves a conflict without the user: once for each commit of the base branch.
+/// `tried` is the commit of its last try.
+pub fn tries_conflict(tried: Option<&str>, base: &str) -> bool {
+    tried != Some(base)
+}
+
+/// Only for a round in which all three reviewers gave a verdict. `round` doesn't count those after a conflict.
 pub fn after_review(verdicts: [Verdict; 3], round: usize) -> Next {
     if verdicts == [Verdict::Pass; 3] {
         Next::Approve
@@ -108,6 +114,8 @@ pub struct Facts {
     pub reviewed: bool,
     /// The job stopped after its last round, and the user approved it in spite of that.
     pub stuck: bool,
+    /// The user approved it before its conflicts were resolved, and not since.
+    pub approved_before_conflict: bool,
     pub decision: Option<Decision>,
     pub outside_author: bool,
     /// The changed files that are high risk.
@@ -145,6 +153,7 @@ pub fn may_merge(f: &Facts) -> Vec<String> {
         need(f.verdicts == Some([Verdict::Pass; 3]), "The last round doesn't have three PASS verdicts.");
         need(f.reviewed, "The branch doesn't contain the commit that was reviewed.");
         need(approved, "The approver didn't approve exactly this commit.");
+        need(!f.approved_before_conflict, "Its conflicts were resolved after you approved it, so it needs your approval again.");
         need(!f.outside_author, "Someone outside the project wrote the ticket.");
         need(f.high_risk.is_empty(), &high_risk_note(&f.high_risk));
     }
@@ -265,6 +274,13 @@ mod tests {
     }
 
     #[test]
+    fn a_conflict_is_tried_once_for_each_base() {
+        assert!(tries_conflict(None, "a"));
+        assert!(!tries_conflict(Some("a"), "a"));
+        assert!(tries_conflict(Some("a"), "b"));
+    }
+
+    #[test]
     fn decisions() {
         let hash = "a".repeat(40);
         assert_eq!(decision(&format!("APPROVE\nCommit: {hash}\nwhy")), Some(Decision { approve: true, commit: hash.clone() }));
@@ -283,6 +299,7 @@ mod tests {
             verdicts: Some([Pass; 3]),
             reviewed: true,
             stuck: false,
+            approved_before_conflict: false,
             decision: Some(Decision { approve: true, commit: head.clone() }),
             outside_author: false,
             high_risk: vec![],
@@ -308,11 +325,12 @@ mod tests {
             ("no branch", |f| f.remote_head = None),
             ("pushed since", |f| f.remote_head = Some("b".repeat(40))),
         ];
-        let only_auto: [(&str, Break); 6] = [
+        let only_auto: [(&str, Break); 7] = [
             ("merge: ask", |f| f.auto = false),
             ("escalated", |f| f.decision.as_mut().unwrap().approve = false),
             ("no decision", |f| f.decision = None),
             ("stale decision", |f| f.decision.as_mut().unwrap().commit = "b".repeat(40)),
+            ("approved before a conflict", |f| f.approved_before_conflict = true),
             ("outside author", |f| f.outside_author = true),
             ("high risk", |f| f.high_risk = vec!["scripts/x".into()]),
         ];

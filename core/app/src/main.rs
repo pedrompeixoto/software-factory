@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-const FILES: [&str; 13] = [
+const FILES: [&str; 14] = [
     "comment.md",
     "pr.md",
     "spec.md",
@@ -26,6 +26,7 @@ const FILES: [&str; 13] = [
     "request.md",
     "ticket.md",
     "build.md",
+    "conflict.md",
     "pull-request.md",
     "decision.md",
     "watch.md",
@@ -587,6 +588,8 @@ mod tests {
         p.save("a", "spec.md", "Hi").unwrap();
         assert_eq!(files(name, "a").unwrap(), json!({ "spec.md": "Hi", "log.jsonl": p.read("a", "log.jsonl") }));
         assert!(files(name, "../../.claude").is_err());
+        p.save("a", "conflict.md", "Red or blue?").unwrap();
+        assert_eq!(files(name, "a").unwrap()["conflict.md"], "Red or blue?");
 
         p.change("start", "a", "building", &[]).unwrap();
         let builder = json!({ "agent": "a1", "session": "s1" });

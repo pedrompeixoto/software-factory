@@ -25,6 +25,8 @@ pub struct Engine {
     _lock: Lock,
 }
 
+const OTHER_BRANCH: &str = "The worktree is on another branch.";
+
 const REVIEW_STEPS: [(&str, &str, &str); 3] =
     [("review-ui-ux", "ui-ux", "review-ui-ux.md"), ("review-security", "security", "review-security.md"), ("review-code", "code", "review-code.md")];
 
@@ -178,6 +180,10 @@ impl Engine {
     /// Stops a job for a human, and tells the user.
     pub fn human(&mut self, id: &str, reason: &str, note: &str) -> Result<()> {
         let note = one_line(note, "Something went wrong.");
+        if self.project.run(id)?["conflict"]["approved"] == true {
+            // One that was typed before this stop was for other code.
+            while project::take_proof(&self.project, "approve", id)? {}
+        }
         self.project.change("stop", id, "needs-human", &[("reason", reason), ("note", &note)])?;
         self.edit(id, |run| {
             run["step"] = Value::Null;
@@ -412,7 +418,7 @@ impl Engine {
             let step = self.step(id, job)?.unwrap_or(if job["external"] == true { "x-start" } else { "intake" }.into());
             let run = self.project.run(id)?;
             // While a job was paused, another one may have started on the same files.
-            if step == "worktree" || run["fix"] == "feedback" || run["resume"] == true {
+            if step == "worktree" || ["feedback", "conflict"].contains(&text(&run, "fix")) || run["resume"] == true {
                 self.wait_or_go(id, &step)?;
             } else {
                 self.begin(id, &step)?;
@@ -563,6 +569,8 @@ impl Engine {
                     extra.push(("FIX", self.round_dir(id)?.display().to_string()));
                 } else if run["fix"] == "feedback" {
                     extra.push(("FIX", self.project.job(id).join("feedback.md").display().to_string()));
+                } else if run["fix"] == "conflict" {
+                    extra.push(("FIX", self.project.job(id).join("conflict.md").display().to_string()));
                 }
                 one(self.agent(id, "build", "builder", &extra)?)
             }
@@ -642,7 +650,9 @@ impl Engine {
         if self.job(id)?["external"] == true {
             return self.begin(id, "x-comment");
         }
-        match rules::after_review(verdicts, self.round(id)?) {
+        // A round after a conflict isn't one of the builder's tries to satisfy the reviewers.
+        let conflicts = self.project.run(id)?["conflict_rounds"].as_u64().unwrap_or(0) as usize;
+        match rules::after_review(verdicts, self.round(id)?.saturating_sub(conflicts)) {
             Next::Approve => {
                 self.edit(id, |run| run["fix"] = Value::Null)?;
                 self.project.drop_file(id, "decision.md");
@@ -668,9 +678,9 @@ impl Engine {
             let base = self.base(id)?;
             git::fetch(&dir, &base)?;
             let from = format!("origin/{base}");
-            if !git::contains(&dir, &from, "HEAD")? && !git::merge(&dir, &from)? {
-                self.publish(id)?;
-                self.human(id, "pr", &format!("It has conflicts with {base}. Send it back with rework to resolve them."))?;
+            let paths = if git::contains(&dir, &from, "HEAD")? { vec![] } else { git::merge(&dir, &from)? };
+            if !paths.is_empty() {
+                self.conflict(id, &paths)?;
                 return Ok(vec![]);
             }
         }
@@ -683,7 +693,12 @@ impl Engine {
         let dir = self.worktree(id);
         let text = self.project.read(id, "decision.md").unwrap_or_default();
         let decision = rules::decision(&text).filter(|d| git::head(&dir).is_ok_and(|h| h == d.commit));
-        if decision.as_ref().is_some_and(|d| d.approve) && self.config.auto_merge() {
+        let approve = decision.as_ref().is_some_and(|d| d.approve);
+        if approve && self.project.run(id)?["conflict"]["approved"] == true {
+            self.publish(id)?;
+            return self.human(id, "pr", "Ready to merge. Its conflicts were resolved after you approved it, so it needs your approval again.");
+        }
+        if approve && self.config.auto_merge() {
             let high_risk = self.high_risk(id)?;
             if !self.outside(id) && high_risk.is_empty() {
                 return self.begin(id, "merge");
@@ -863,6 +878,10 @@ impl Engine {
 
     fn build_done(&mut self, id: &str) -> Result<()> {
         let dir = self.worktree(id);
+        let conflict = self.project.run(id)?["fix"] == "conflict";
+        if conflict && let Some(why) = self.unresolved(id)? {
+            return self.conflict_failed(id, &why);
+        }
         let base = format!("origin/{}", self.base(id)?);
         let why = if !self.project.job(id).join("build.md").exists() {
             "build.md is missing."
@@ -871,15 +890,118 @@ impl Engine {
         } else if git::changed(&dir, &base, "HEAD")?.is_empty() {
             "The branch changes nothing."
         } else if git::line(&dir, &["branch", "--show-current"])? != format!("factory/{id}") {
-            "The worktree is on another branch."
+            OTHER_BRANCH
         } else {
-            self.edit(id, |run| run["fix"] = Value::Null)?;
+            self.edit(id, |run| {
+                run["fix"] = Value::Null;
+                run["step"] = json!("review"); // so that a success which is cut off here isn't built again
+                if conflict {
+                    run["conflict_rounds"] = json!(run["conflict_rounds"].as_u64().unwrap_or(0) + 1);
+                }
+            })?;
+            self.close_conflict(id)?;
             return self.begin(id, "review");
         };
         if self.tries(id, "build")? >= 2 {
+            if conflict {
+                return self.conflict_failed(id, why);
+            }
             return self.human(id, "problem", &format!("The build failed twice. {why}"));
         }
         self.edit(id, |run| run["why"] = json!(why))
+    }
+
+    // ---- Conflicts with the base branch --------------------------------------------------------
+
+    /// Sends a job with conflicts back to the builder. If that was already tried for this commit of the base branch,
+    /// the user decides.
+    fn conflict(&mut self, id: &str, paths: &[String]) -> Result<()> {
+        let (dir, base, run) = (self.worktree(id), self.base(id)?, self.project.run(id)?);
+        let commit = git::line(&dir, &["rev-parse", &format!("origin/{base}")])?;
+        if !rules::tries_conflict(run["conflict"]["base"].as_str(), &commit) {
+            self.publish(id)?;
+            let why = self.not_resolved(id).unwrap_or_default();
+            return self.human(id, "pr", &conflict_note(&base, &why, " The builder has already tried to resolve them.", paths));
+        }
+        let list: String = paths.iter().map(|p| format!("- `{}`\n", clean(p))).collect();
+        self.project.save(id, "conflict.md", &format!("# Conflict\n\n- Base: {base}\n- Commit: {commit}\n\n## Files\n\n{list}"))?;
+        self.project.drop_file(id, "decision.md");
+        let user = run["user"] == true;
+        let approved = user || run["conflict"]["approved"] == true;
+        let from = git::head(&dir)?;
+        self.edit(id, |run| {
+            run["step"] = json!("build");
+            run["fix"] = json!("conflict");
+            run["conflict"] = json!({ "base": commit, "from": from, "approved": approved });
+            run["user"] = json!(false);
+            run["stuck"] = json!(false);
+            run["checked"] = Value::Null;
+        })?;
+        self.wait_or_go(id, "build")?;
+        if user {
+            let title = clean(text(&self.job(id)?, "title"));
+            self.tell(id, format!("{title} has conflicts with {base}. The builder resolves them, and then it needs your approval again."));
+        }
+        Ok(())
+    }
+
+    /// Why the builder couldn't resolve a conflict, in its own words.
+    fn not_resolved(&self, id: &str) -> Option<String> {
+        self.project.read(id, "conflict.md").and_then(|t| section(&t, "## Not resolved")).filter(|t| !t.is_empty())
+    }
+
+    /// Why a try to resolve a conflict has failed for good, if it has. Work that isn't committed gets a second run.
+    fn unresolved(&self, id: &str) -> Result<Option<String>> {
+        if let Some(why) = self.not_resolved(id) {
+            return Ok(Some(why));
+        }
+        let (dir, run) = (self.worktree(id), self.project.run(id)?);
+        if !git::clean(&dir)? {
+            return Ok(None);
+        }
+        let has = |commit: &str| git::contains(&dir, text(&run["conflict"], commit), "HEAD");
+        Ok(if git::merging(&dir)? || !has("base")? {
+            Some("The builder didn't finish the merge.".into())
+        } else if !has("from")? {
+            Some("The builder took commits out of the branch.".into())
+        } else {
+            None
+        })
+    }
+
+    /// Takes the branch back to where it was before the try, and stops for the user.
+    fn conflict_failed(&mut self, id: &str, why: &str) -> Result<()> {
+        let (dir, base, run) = (self.worktree(id), self.base(id)?, self.project.run(id)?);
+        let paths = files(&self.project.read(id, "conflict.md").unwrap_or_default());
+        let own = git::line(&dir, &["branch", "--show-current"]).is_ok_and(|b| b == format!("factory/{id}"));
+        let back = if own { git::set_aside(&dir, id, text(&run["conflict"], "from"), "Dropped conflict fix") } else { fail("") };
+        let left = match &back {
+            Ok(Some(branch)) => format!(" What the builder did is in the branch {branch}."),
+            Ok(None) => String::new(),
+            Err(_) if !own => " Its worktree is on another branch, so it stays as it is.".into(),
+            Err(e) => format!(" Its branch couldn't be taken back to where it was: {}", e.chars().take(120).collect::<String>()),
+        };
+        let why = if !own && why == OTHER_BRANCH { "" } else { why };
+        if back.is_ok() {
+            self.publish(id)?;
+        }
+        self.edit(id, |run| {
+            run["fix"] = Value::Null;
+            if back.is_err() {
+                run["reviewed"] = Value::Null; // nobody reviewed what is there now, so it can't merge
+            }
+        })?;
+        self.human(id, "pr", &conflict_note(&base, why, &left, &paths))
+    }
+
+    /// Drops `conflict.md` once its conflict is resolved, since the builder takes one that exists as open.
+    fn close_conflict(&self, id: &str) -> Result<()> {
+        if let Some(base) = self.project.run(id)?["conflict"]["base"].as_str()
+            && git::contains(&self.worktree(id), base, "HEAD").unwrap_or(false)
+        {
+            self.project.drop_file(id, "conflict.md");
+        }
+        Ok(())
     }
 
     // ---- PR and merge --------------------------------------------------------------------------
@@ -954,6 +1076,7 @@ impl Engine {
             verdicts: self.verdicts(id)?,
             reviewed: reviewed.is_some_and(|c| git::contains(&dir, &c, "HEAD").unwrap_or(false)),
             stuck: run["stuck"] == true,
+            approved_before_conflict: run["conflict"]["approved"] == true,
             decision,
             outside_author: self.outside(id),
             high_risk: self.high_risk(id)?,
@@ -981,6 +1104,9 @@ impl Engine {
         if !git::clean(&dir)? {
             return self.human(id, "pr", "Its worktree has work that isn't committed. Commit or remove it first.");
         }
+        if git::line(&dir, &["branch", "--show-current"])? != branch {
+            return self.human(id, "pr", OTHER_BRANCH); // before anything of it is pushed
+        }
         git::fetch(&dir, &base)?;
         if git::remote_head(&dir, "origin", &branch)?.is_some() {
             git::fetch(&dir, &branch)?;
@@ -991,9 +1117,9 @@ impl Engine {
         }
         let user = self.project.run(id)?["user"] == true;
         if !git::contains(&dir, &format!("origin/{base}"), "HEAD")? {
-            if !git::merge(&dir, &format!("origin/{base}"))? {
-                self.publish(id)?;
-                return self.human(id, "pr", &format!("It has conflicts with {base}. Send it back with rework to resolve them."));
+            let paths = git::merge(&dir, &format!("origin/{base}"))?;
+            if !paths.is_empty() {
+                return self.conflict(id, &paths);
             }
             if !user {
                 // Without a user, the approver has to see exactly what is merged.
@@ -1097,6 +1223,7 @@ impl Engine {
             run["user"] = json!(true);
             run["stuck"] = json!(stuck);
             run["checked"] = Value::Null;
+            use_up_approval(run);
             run["step"] = json!("merge");
         })?;
         self.project.change("set", id, "", &[("note", "You approved it. The factory is checking and merging it.")])?;
@@ -1152,7 +1279,10 @@ impl Engine {
             run["stuck"] = json!(false);
             run["watched"] = json!(false);
             run["reviewed"] = Value::Null;
+            run["conflict_rounds"] = json!(0);
+            use_up_approval(run);
         })?;
+        self.close_conflict(id)?;
         let step = if self.worktree(id).exists() {
             "build"
         } else if self.project.job(id).join("spec.md").exists() {
@@ -1392,6 +1522,13 @@ fn round_of(key: &str) -> Option<usize> {
     key.strip_prefix("round-")?.split('/').next()?.parse().ok()
 }
 
+/// The user has decided again since a conflict, so their approval from before it no longer matters.
+fn use_up_approval(run: &mut Value) {
+    if let Some(conflict) = run.get_mut("conflict") {
+        forget(conflict, &["approved"]);
+    }
+}
+
 fn forget(from: &mut Value, keys: &[&str]) {
     if let Some(map) = from.as_object_mut() {
         map.retain(|key, _| !keys.contains(&key.as_str()));
@@ -1413,9 +1550,59 @@ pub fn files(spec: &str) -> Vec<String> {
     part.lines().filter_map(|l| l.trim().strip_prefix("- ")).map(|l| l.trim().trim_matches('`').to_string()).filter(|l| !l.is_empty()).collect()
 }
 
+/// What the board says about conflicts that the user has to look at. The reason comes first, and the paths get the room
+/// that is left. `conflict.md` has all of both.
+fn conflict_note(base: &str, why: &str, left: &str, paths: &[String]) -> String {
+    let end = format!("{left} Use rework to say what to do.");
+    let start = format!("It has conflicts with {base}.");
+    let elsewhere = " The files are in conflict.md.";
+    let size = |t: &str| t.chars().count();
+    let mut why = one_line(why, "");
+    let room = NOTE_SIZE.saturating_sub(size(&start) + size(&end) + size(elsewhere) + 1);
+    if size(&why) > room {
+        let part: String = why.chars().take(room.saturating_sub(1)).collect();
+        why = format!("{}…", part.rsplit_once(' ').map_or(part.as_str(), |(words, _)| words));
+    }
+    let note = format!("{start} {why}{end}");
+    // As many whole paths as fit, but at most three.
+    let list = (1..=paths.len().min(3)).rev().map(|n| {
+        let more = if paths.len() > n { ", and more" } else { "" };
+        format!(" Files: {}{more}.", paths[..n].iter().map(|p| clean(p)).collect::<Vec<_>>().join(", "))
+    });
+    let files = list.into_iter().find(|l| size(&note) + size(l) <= NOTE_SIZE).unwrap_or(elsewhere.into());
+    note + &files
+}
+
+/// The most characters that a note on the board has.
+const NOTE_SIZE: usize = 400;
+
 /// Text for one line on the board. `null` would clear the field.
 pub fn one_line(text: &str, empty: &str) -> String {
     let line = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
-    let line: String = line.chars().take(400).collect();
+    let line: String = line.chars().take(NOTE_SIZE).collect();
     if line.is_empty() || line == "null" { empty.to_string() } else { line }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_about_conflicts_keeps_the_reason() {
+        let paths = |n: usize| -> Vec<String> { (0..n).map(|i| format!("src/main/java/com/acme/billing/InvoiceService{i}.java")).collect() };
+        let note = conflict_note("main", "Red or blue?", " It is in the branch x.", &["a.txt".into()]);
+        assert_eq!(note, "It has conflicts with main. Red or blue? It is in the branch x. Use rework to say what to do. Files: a.txt.");
+        // The paths make room for the reason.
+        let why = format!("{}Red or blue?", "The two sides want something else. ".repeat(6));
+        let note = conflict_note("main", &why, " It is in the branch x.", &paths(3));
+        assert!(note.contains(&why) && note.ends_with("InvoiceService0.java, and more."), "{note}");
+        // A reason that is too long by itself shows that it was cut.
+        let note = conflict_note("main", &why.repeat(3), " It is in the branch x.", &paths(3));
+        assert!(note.contains("… It is in the branch x. Use rework to say what to do. The files are in conflict.md."), "{note}");
+        for n in 0..6 {
+            for words in 0..500 {
+                assert!(conflict_note("main", &"w ".repeat(words), " Left.", &paths(n)).chars().count() <= NOTE_SIZE, "{n} {words}");
+            }
+        }
+    }
 }
