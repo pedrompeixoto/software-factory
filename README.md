@@ -81,7 +81,7 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 ## What stops a merge
 
-The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, and no protected path changed. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
+The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, no protected path changed, and the job had no conflicts that were resolved after you approved it. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
 
 List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github/**` are always protected:
 
@@ -95,6 +95,15 @@ List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github
 - **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command.
 - **Hooks also run in your other projects,** where they do nothing. In a project with a factory, they stop changes to the factory's own files, force-pushes to its branches, and `gh pr merge` for its PRs.
 - **This isn't a wall.** Agents run commands as you, so one that is out to get around the program could. For a real wall, turn on [branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) for your base branch.
+
+### Conflicts with the base branch
+
+If a job has conflicts with your base branch when it is about to be approved or merged, it goes back to the builder by itself, once for each new state of the base branch.
+
+- **The result is reviewed like new code:** the checks and all three reviews run again. These rounds don't count as fix rounds.
+- **An earlier approval doesn't cover it.** If you had approved the job, it needs your approval again, also with `merge: auto`.
+- **It waits for you** if the builder can't resolve the conflicts, or if you have to choose between two behaviors. The job then shows the reason and the files, with the full text under Conflict in the app, and its branch is as it was before. `/factory:rework` tells the builder what to do.
+- **Work that was dropped** is kept in a local branch, `factory-dropped/<job-id>-<n>`.
 
 ## Tickets
 
