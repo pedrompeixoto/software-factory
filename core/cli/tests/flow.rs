@@ -1987,6 +1987,33 @@ fn a_revert_with_another_commit_is_not_merged() {
 }
 
 #[test]
+fn the_checks_of_a_revert_set_its_worktree_up() {
+    let w = World::new(&CONFIG.replace("## Setup\n\nNone.", "## Setup\n\n- `true`\n\nFiles to copy: `.env.local`"));
+    let text = |next: Value| kinds(&next, "run")[0]["text"].as_str().unwrap().to_string();
+    let copy = format!("copy the files that it lists from {}.", w.dir.join("app").display());
+    w.ci(&w.tip(), &[ran("test", "SUCCESS")]);
+    w.until_build("change-a", "Change a", "src/a.txt");
+    assert!(text(w.run("next")).contains(&copy));
+    w.run("done change-a setup pass");
+    w.build("change-a", "two");
+    w.review("change-a", 1, ["PASS"; 3]);
+    w.decide("change-a", "ESCALATE");
+    w.types("factory:approve", "change-a");
+    let normal = text(w.run("approve change-a"));
+    assert!(normal.contains("Run `## Setup` again") && !normal.contains(&copy), "{normal}");
+    w.run("done change-a checks pass");
+    w.ci(&w.tip(), &[ran("test", "FAILURE")]);
+    w.run("watch");
+    w.write("jobs/change-a/base/answers.json", CAUSED);
+    w.run("done change-a judge-base");
+    w.reverts();
+    w.types("factory:approve", "revert-7");
+    let checks = text(w.run("approve revert-7"));
+    assert!(checks.contains("wasn't set up before") && checks.contains(&copy) && checks.contains("Never copy signing keys"), "{checks}");
+    assert!(checks.contains("every check under `## Checks`") && !checks.contains("again"), "{checks}");
+}
+
+#[test]
 fn a_merge_cannot_hide_a_change_in_a_revert() {
     let w = World::new(CONFIG);
     w.breaks();
@@ -2006,13 +2033,17 @@ fn a_stopped_revert_can_be_asked_for_again() {
     let next = w.reverts();
     assert!(told(&next).contains("couldn't be opened") && told(&next).contains("/factory:approve revert-7 tries again"), "{next}");
     assert_eq!(w.stage("revert-7"), "needs-human");
+    let note = w.job("revert-7")["note"].to_string();
+    assert!(note.contains("couldn't be opened. Approving it tries again, and then merges it."), "{note}");
     fs::remove_file(w.dir.join("fake/no-pr")).unwrap();
     // A conflict with the base branch ends it, since a fix would be more than a revert.
     w.push("src/a.txt", "three");
     w.types("factory:approve", "revert-7");
     let say = told(&w.run("approve revert-7"));
     assert!(say.contains("conflicts with main. Stop it, and then use /factory:revert change-a again.") && !say.contains("rework"), "{say}");
+    w.types("factory:revert", "change-a");
     assert!(told(&w.run("stop revert-7")).contains("/factory:revert change-a makes a new one"));
+    assert!(w.try_run("revert change-a").unwrap_err().contains("no sign"), "a command from before the stop doesn't count");
     w.sh("cd other && git revert --no-edit HEAD && git push -q origin main");
     let next = w.reverts();
     assert!(told(&next).contains("/factory:approve revert-7-2"), "{next}");

@@ -412,7 +412,12 @@ pub fn revert(e: &mut Engine, id: &str) -> Result<()> {
             let pr = e.job(&new)?["pr"].as_str().unwrap_or("").to_string();
             e.tell(&new, format!("The PR that undoes {id} is open: {pr}\nMerge it with /factory:approve {new}, or in the app."));
         }
-        Err(why) => e.tell(&new, format!("The revert of {id} is ready, but its PR couldn't be opened: {why}\n/factory:approve {new} tries again, and then merges it.")),
+        Err(why) => {
+            // The app shows only the board, so it has to say this too.
+            let note = format!("It undoes PR #{number}, of {id}. Its PR couldn't be opened. Approving it tries again, and then merges it. No reviewer looked at it.");
+            e.project.change("set", &new, "", &[("note", &note)])?;
+            e.tell(&new, format!("The revert of {id} is ready, but its PR couldn't be opened: {why}\n/factory:approve {new} tries again, and then merges it."));
+        }
     }
     Ok(())
 }

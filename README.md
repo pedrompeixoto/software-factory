@@ -174,8 +174,8 @@ After the factory merges a job, it follows the CI of that commit on your base br
 - **It looks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. In a new session, the next factory command except `board` and `init` picks it up again. If CI isn't done after 2 hours, it tells you so and stops.
 - **It follows only what the factory merged,** and not a PR that you merged on GitHub or that waited in a merge queue. It looks at every check of a push to that commit, also those of other services, but not at nightly runs.
 - **A check that failed before the merge doesn't count.** It looks at up to 10 commits before it. If the run before was canceled, nobody can tell which merge did it: you hear of the check, and nothing else happens.
-- **A check that looks flaky runs again once.** That works only for GitHub Actions. If it fails again, the merge is blamed.
-- **While the branch is broken, no ticket starts by itself.** With [`next: auto`](#starting-tickets-automatically), ready tickets wait. Jobs that are under way go on, and `/factory:next` still starts one. The wait ends by itself once the failed checks pass on a newer commit, or all checks of the newest commit pass. For that, it goes on looking every 5 minutes, also after the 2 hours, which uses some of your Claude usage.
+- **A check that looks flaky runs again once.** That works only for GitHub Actions. If it fails again, the merge is blamed. The rerun repeats every failed job of that workflow run and the jobs that depend on them, also one that deploys.
+- **While the branch is broken, no ticket starts by itself.** With [`next: auto`](#starting-tickets-automatically), ready tickets wait. Jobs that are under way go on, and `/factory:next` still starts one. The wait ends by itself once the failed checks pass on a newer commit, or all checks of the newest commit pass. A newest commit for which your CI skips the failed check, such as one that changes only docs, can end it too early. To notice when the branch passes, it goes on looking every 5 minutes, also after the 2 hours, which uses some of your Claude usage.
 
 ### Undoing a merge
 

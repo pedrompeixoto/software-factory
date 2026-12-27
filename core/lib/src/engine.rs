@@ -581,9 +581,7 @@ impl Engine {
                 }
                 Ok(vec![])
             }
-            "setup" => Ok(vec![self.chore(id, "setup", self.worktree(id), format!(
-                "Run the commands under `## Setup` in {}, and copy the files that it lists from {}. Skip a file that doesn't exist. Never copy signing keys or production secrets.",
-                self.project.config_path().display(), self.project.root.display()))]),
+            "setup" => Ok(vec![self.chore(id, "setup", self.worktree(id), self.setup_text())]),
             "build" => {
                 let run = self.project.run(id)?;
                 let mut extra = Vec::new();
@@ -600,12 +598,29 @@ impl Engine {
                 self.merge(id)?;
                 Ok(vec![])
             }
-            "checks" => Ok(vec![self.chore(id, "checks", self.worktree(id), format!(
-                "`{}` was merged in, and this is what will be merged. Run `## Setup` again, and then every check under `## Checks` in {} that applies to `git diff origin/{}...HEAD`. If something fails that has nothing to do with the change, find out if it also fails on `origin/{}`, and tell the user. Change no code and commit nothing.",
-                self.base(id)?, self.project.config_path().display(), self.base(id)?, self.base(id)?))]),
+            "checks" => {
+                let base = self.base(id)?;
+                // A revert has no build, so nothing has set its worktree up yet.
+                let setup = if self.job(id)?["revert"].is_string() {
+                    format!("This worktree wasn't set up before. {} Then run", self.setup_text())
+                } else {
+                    "Run `## Setup` again, and then".into()
+                };
+                Ok(vec![self.chore(id, "checks", self.worktree(id), format!(
+                    "`{base}` was merged in, and this is what will be merged. {setup} every check under `## Checks` in {} that applies to `git diff origin/{base}...HEAD`. If something fails that has nothing to do with the change, find out if it also fails on `origin/{base}`, and tell the user. Change no code and commit nothing.",
+                    self.project.config_path().display()))])
+            }
             "x-start" | "x-setup" | "x-comment" => review::act(self, id, step),
             _ => fail(format!("run.json has an unknown step: {}.", shown(step))),
         }
+    }
+
+    fn setup_text(&self) -> String {
+        format!(
+            "Run the commands under `## Setup` in {}, and copy the files that it lists from {}. Skip a file that doesn't exist. Never copy signing keys or production secrets.",
+            self.project.config_path().display(),
+            self.project.root.display()
+        )
     }
 
     fn make_worktree(&self, id: &str) -> Result<()> {
@@ -1352,6 +1367,9 @@ impl Engine {
             left.push(format!("the ticket {}", clean(ticket)));
         }
         let left = if left.is_empty() { String::new() } else { format!("\nThis stays: {}.", left.join(", ")) };
+        if let Some(other) = job["revert"].as_str() {
+            while project::take_proof(&self.project, "revert", other)? {} // a new revert needs a new command
+        }
         let again = match job["revert"].as_str() {
             Some(other) => format!("/factory:revert {other} makes a new one, if that is still needed."),
             None => "/factory:run starts the work again, as a new job.".into(),
