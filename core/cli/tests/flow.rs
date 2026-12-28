@@ -1533,6 +1533,239 @@ fn a_session_lists_only_tickets_of_the_user() {
     );
 }
 
+impl World {
+    /// The user types a talk command, and the session runs it.
+    fn talk(&self, args: &str) -> Result<Value, String> {
+        self.types("factory:talk", args);
+        self.try_run(&format!("talk {args}")).map(|out| serde_json::from_str(&out).unwrap())
+    }
+
+    /// All that a refused command must leave alone.
+    fn all_of(&self, id: &str) -> (Value, Value, Option<String>) {
+        (self.job(id), self.progress(id), fs::read_to_string(self.file(&format!("jobs/{id}/feedback.md"))).ok())
+    }
+
+    /// A job whose agent `a1` works on this step.
+    fn until_step(&self, id: &str, title: &str, step: &str) {
+        self.add(title);
+        if step != "intake" {
+            self.intake(id);
+        }
+        if step == "build" {
+            self.plan(id, "src/a.txt");
+        }
+        self.run(&format!("started {id} {step} a1"));
+    }
+}
+
+fn action<'a>(next: &'a Value, kind: &str) -> &'a Value {
+    next["actions"].as_array().unwrap().iter().find(|a| a["do"] == kind).unwrap_or_else(|| panic!("no {kind} in {next}"))
+}
+
+#[test]
+fn a_talk_interrupts_an_agent_and_the_same_one_goes_on() {
+    for step in ["intake", "plan", "build"] {
+        let w = World::new(CONFIG);
+        w.until_step("change-a", "Change a", step);
+        if step == "build" {
+            w.sh("echo half > app/.claude/worktrees/change-a/src/a.txt");
+        }
+        let (job, run) = (w.job("change-a"), w.progress("change-a"));
+
+        let next = w.talk("change-a").unwrap();
+        assert_eq!(short(&next), [format!("interrupt {step}")]);
+        assert_eq!(next["running"], json!([]));
+        let interrupt = action(&next, "interrupt");
+        assert_eq!((&interrupt["to"], &interrupt["job"]), (&json!("a1"), &json!("change-a")));
+        assert!(interrupt["prompt"].as_str().unwrap().contains("GO ON"));
+        assert_eq!(next.to_string().contains("worktrees/change-a"), step == "build", "{next}");
+        let same = |now: Value| (now["stage"].clone(), now["slot"].clone());
+        assert_eq!(same(w.job("change-a")), same(job.clone()));
+        assert!(w.try_run("state").unwrap().contains("You are talking with its"));
+        let now = w.progress("change-a");
+        assert_eq!((&now["step"], &now["agents"]), (&run["step"], &run["agents"]));
+        assert_eq!(now["talk"], json!({ "step": step, "agent": "a1", "session": "s1" }));
+
+        // Finished files don't move it on, and no result counts. The inbox stays too.
+        w.write("jobs/change-a/intake.md", "READY\n");
+        w.write("jobs/change-a/spec.md", "# T\n\n## Files\n\n- src/a.txt\n");
+        w.write("inbox/change-a.md", "Use the second way.");
+        assert_eq!(w.todo(), ["idle"]);
+        let agents = fs::read_to_string(w.file("jobs/change-a/agents.json")).unwrap();
+        let before = w.all_of("change-a");
+        assert!(w.try_run(&format!("done change-a {step}")).unwrap_err().contains("talking with the agent"));
+        assert_eq!(w.all_of("change-a"), before);
+        assert_eq!(fs::read_to_string(w.file("jobs/change-a/agents.json")).unwrap(), agents);
+        assert!(w.file("inbox/change-a.md").exists());
+        w.add("Change b");
+        assert_eq!(w.todo(), ["spawn intake"], "another job goes on");
+        w.run("started change-b intake b1");
+
+        let next = w.talk("change-a end").unwrap();
+        assert_eq!(short(&next), [format!("go-on {step}")]);
+        let go_on = action(&next, "go-on");
+        let prompt = go_on["prompt"].as_str().unwrap();
+        assert_eq!(go_on["to"], "a1");
+        assert!(prompt.starts_with("GO ON") && prompt.contains(w.file("jobs/change-a/feedback.md").to_str().unwrap()), "{prompt}");
+        let feedback = fs::read_to_string(w.file("jobs/change-a/feedback.md")).unwrap();
+        assert!(feedback.contains("## Talk, ") && feedback.contains("Use the second way."), "{feedback}");
+        assert_eq!((&w.progress("change-a"), &w.job("change-a")["note"]), (&run, &Value::Null));
+        assert_eq!(w.todo(), ["wait"], "it waits for the same agent");
+        if step == "build" {
+            assert_eq!(w.sh("cat app/.claude/worktrees/change-a/src/a.txt"), "half");
+        }
+        match step {
+            "intake" => w.intake("change-a"),
+            "plan" => w.plan("change-a", "src/a.txt"),
+            _ => w.build("change-a", "two"),
+        }
+        assert_ne!(w.stage("change-a"), job["stage"].as_str().unwrap());
+    }
+}
+
+#[test]
+fn a_talk_without_a_decision_notes_nothing() {
+    let w = World::new(CONFIG);
+    w.until_step("change-a", "Change a", "build");
+    w.write("jobs/change-a/feedback.md", "Old.\n");
+    w.write("inbox/change-a.md", "Left by an earlier command.");
+    w.talk("change-a").unwrap();
+    let next = w.talk("change-a end").unwrap();
+    assert!(!action(&next, "go-on")["prompt"].as_str().unwrap().contains("feedback.md"), "{next}");
+    assert_eq!(fs::read_to_string(w.file("jobs/change-a/feedback.md")).unwrap(), "Old.\n");
+}
+
+#[test]
+fn a_builder_in_a_fix_round_can_be_interrupted() {
+    let w = World::new(CONFIG);
+    w.until_step("change-a", "Change a", "build");
+    w.build("change-a", "two");
+    w.review("change-a", 1, ["PASS", "PASS", "CHANGES"]);
+    assert!(w.talk("change-a").unwrap_err().contains("No builder is at work"), "the fix hasn't started");
+    w.run("started change-a build a1");
+    assert_eq!(action(&w.talk("change-a").unwrap(), "interrupt")["to"], "a1");
+    assert_eq!(short(&w.talk("change-a end").unwrap()), ["go-on build"]);
+    w.build("change-a", "three");
+    assert_eq!((w.stage("change-a"), w.job("change-a")["rounds"].as_array().unwrap().len()), ("reviewing".into(), 2));
+}
+
+#[test]
+fn only_the_user_starts_and_ends_a_talk() {
+    let w = World::new(CONFIG);
+    w.until_step("change-a", "Change a", "build");
+    let before = w.all_of("change-a");
+    assert!(w.try_run("talk change-a").unwrap_err().contains("no sign that the user"));
+    assert!(w.talk("change-a end").unwrap_err().contains("no open talk"));
+    assert_eq!(w.all_of("change-a"), before);
+    w.types("factory:talk", "change-a end"); // typed before the talk, so it doesn't end it
+    w.talk("change-a").unwrap();
+    let before = w.all_of("change-a");
+    w.types("factory:talk", "change-a"); // this is no proof for the end
+    assert!(w.try_run("talk change-a end").unwrap_err().contains("no sign that the user"));
+    assert_eq!(w.all_of("change-a"), before);
+}
+
+#[test]
+fn a_talk_is_refused_where_it_makes_no_sense() {
+    let mut w = World::new(CONFIG);
+    let refused = |w: &World, id: &str, why: &str| {
+        let before = w.all_of(id);
+        let said = w.talk(id).unwrap_err();
+        assert!(said.contains(why), "{said}");
+        assert_eq!(w.all_of(id), before);
+        assert!(w.try_run(&format!("talk {id}")).unwrap_err().contains("no sign"), "the proof is used up");
+    };
+    w.add("Change a");
+    refused(&w, "change-a", "No intake agent is at work");
+    w.run("started change-a intake a1");
+    w.session = "s2".into();
+    refused(&w, "change-a", "Another session");
+    w.session = "s1".into();
+    w.add("Change b");
+    w.run("started change-b intake b1");
+    w.talk("change-b").unwrap();
+    refused(&w, "change-a", "/factory:talk change-b end");
+    refused(&w, "change-b", "/factory:talk change-b end");
+    w.talk("change-b end").unwrap();
+
+    w.intake("change-a");
+    w.plan("change-a", "src/a.txt");
+    w.build("change-a", "two");
+    w.run("started change-a review-code c1");
+    refused(&w, "change-a", "only talk with intake, the planner and the builder");
+    w.review("change-a", 1, ["PASS"; 3]);
+    w.run("started change-a approve d1");
+    refused(&w, "change-a", "only talk with intake, the planner and the builder");
+    w.decide("change-a", "ESCALATE");
+    refused(&w, "change-a", "no agent works on it");
+    w.fake("mergeable", "CONFLICTING");
+    assert_eq!(short(&w.run("watch change-a")), ["spawn fix"]);
+    w.run("started change-a fix f1");
+    refused(&w, "change-a", "a watched PR can't be interrupted");
+
+    w.try_run("board add pr-9 title=X external=true").unwrap();
+    w.try_run("board start pr-9 building").unwrap();
+    assert!(w.talk("pr-9").unwrap_err().contains("didn't open the PR"));
+}
+
+#[test]
+fn a_talk_that_was_cut_off_starts_no_agent() {
+    let mut w = World::new(CONFIG);
+    w.until_step("change-a", "Change a", "build");
+    w.talk("change-a").unwrap();
+    w.session = "s2".into();
+    let next = w.run("next");
+    assert_eq!(short(&next), ["idle"]);
+    let said = next.to_string();
+    assert!(said.contains("was cut off") && said.contains("/factory:resume change-a"), "{said}");
+    let next = w.run("next");
+    assert!(short(&next) == ["idle"] && !next.to_string().contains("cut off"), "only once: {next}");
+    assert!(w.talk("change-a end").unwrap_err().contains("another session"));
+    assert!(w.progress("change-a")["talk"].is_object());
+
+    w.run("pause change-a");
+    assert_eq!(short(&w.run("resume change-a")), ["spawn build"]);
+    // The interrupted agent still waits for the end of the talk, so its own session starts a new one too.
+    w.session = "s1".into();
+    assert_eq!(w.todo(), ["spawn build"]);
+}
+
+#[test]
+fn pause_and_stop_end_a_talk() {
+    let w = World::new(CONFIG);
+    w.until_step("change-a", "Change a", "build");
+    for (end, stage) in [("pause", "paused"), ("stop", "stopped")] {
+        w.talk("change-a").unwrap();
+        w.types("factory:talk", "change-a");
+        w.types("factory:talk", "change-a end");
+        assert_eq!(agents_to_stop(&w.run(&format!("{end} change-a"))), ["a1"]);
+        assert_eq!(w.stage("change-a"), stage);
+        let clean = || w.progress("change-a").get("talk").is_none() && !w.job("change-a")["note"].to_string().contains("talking");
+        assert!(clean(), "{end}");
+        if end == "pause" {
+            assert_eq!(short(&w.run("resume change-a")), ["spawn build"]);
+            assert!(clean() && w.job("change-a")["note"].is_null());
+            w.run("started change-a build a1");
+            for unused in ["talk change-a", "talk change-a end"] {
+                assert!(w.try_run(unused).unwrap_err().contains("no sign that the user"), "{unused}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_talk_of_a_job_that_was_moved_by_hand_blocks_nothing() {
+    let w = World::new(CONFIG);
+    w.until_step("change-a", "Change a", "build");
+    w.talk("change-a").unwrap();
+    w.try_run("board stop change-a paused").unwrap();
+    w.add("Change b");
+    w.run("started change-b intake b1");
+    assert_eq!(short(&w.talk("change-b").unwrap()), ["interrupt intake"]);
+    w.talk("change-b end").unwrap();
+    assert_eq!(short(&w.run("resume change-a")), ["spawn build"]);
+}
+
 const AUTO: &str = "# X\n\n## Settings\n\n- merge: auto\n- base: main\n\n## Setup\n\nNone.\n\n## Checks\n\n- `true`\n";
 
 impl World {
@@ -1844,4 +2077,20 @@ fn a_watch_says_that_a_new_approval_is_needed() {
     let next = w.run("watch change-a");
     assert!(told(&next).iter().any(|t| t.contains("didn't merge by itself: Its conflicts were resolved after you approved it")), "{next}");
     assert_eq!((w.stage(id), w.sh("git -C fake/repo.git show main:src/a.txt")), ("needs-human".into(), "theirs".into()));
+}
+
+#[test]
+fn a_builder_that_resolves_a_conflict_can_be_interrupted() {
+    let w = World::new(AUTO);
+    let id = "change-a";
+    w.until_conflict(id);
+    w.run("started change-a build a1");
+    assert_eq!(short(&w.talk(id).unwrap()), ["interrupt build"]);
+    assert!(w.try_run("done change-a build").is_err() && w.file("jobs/change-a/conflict.md").exists());
+    w.write("inbox/change-a.md", "Keep both.");
+    assert_eq!(short(&w.talk("change-a end").unwrap()), ["go-on build"]);
+    assert_eq!(w.progress(id)["fix"], "conflict");
+    w.resolve(id, "both");
+    w.run("done change-a build");
+    assert_eq!((w.stage(id), w.job(id)["rounds"].as_array().unwrap().len()), ("reviewing".into(), 2));
 }
