@@ -331,6 +331,14 @@ function renderBoard() {
   else if (key === 'older') $('older')?.querySelector('summary').focus()
 }
 
+let moving = null // the last transition of the board
+
+/** Opens a dialog. Cards that still move would show over it, so they stop first. */
+function showDialog(dialog) {
+  moving?.skipTransition()
+  dialog.showModal()
+}
+
 async function poll() {
   updateAges()
   try {
@@ -356,8 +364,12 @@ async function poll() {
       jobs = data.jobs
       const first = !lastBoard
       lastBoard = text
-      if (first || !document.startViewTransition || $('dialog').open) renderBoard()
-      else document.startViewTransition(renderBoard)
+      // A transition is painted above everything, also above an open dialog
+      if (first || !document.startViewTransition || document.querySelector('dialog[open]')) renderBoard()
+      else {
+        moving = document.startViewTransition(renderBoard)
+        moving.ready.catch(() => {}) // it rejects when the transition is skipped
+      }
     }
     updateActivity()
     updateModels()
@@ -417,7 +429,7 @@ function ask({ title, ok, body, send, careful }) {
   $('ask-error').textContent = ''
   $('ask-body').replaceChildren(...body)
   submit = send
-  $('ask').showModal()
+  showDialog($('ask'))
   ;($('ask-body').querySelector('input, select, textarea') ?? $(careful ? 'ask-cancel' : 'ask-ok')).focus()
 }
 
@@ -572,7 +584,7 @@ const MODELS = ['default', 'opus', 'sonnet', 'haiku', 'fable']
 const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max']
 const PER_AGENT = { Models: ['model', MODELS], Effort: ['effort', EFFORTS] }
 const FIELDS = {
-  'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge low-risk jobs with nobody looking.'],
+  'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge jobs with nobody looking, except those that change high-risk paths.'],
   'Settings base': ['Base branch', null, 'Jobs start from it and merge into it.'],
   'Settings parallel': ['Jobs at once', ['1', '2', '3']],
   'Settings next': ['Auto start', ['ask', 'auto'], 'ask: ready tickets wait until you start them. auto: they start by themselves when a slot is free, except those of outside authors.'],
@@ -592,7 +604,7 @@ $('settings').onclick = async () => {
   $('config-error').textContent = ''
   $('config-body').replaceChildren()
   $('config-save').disabled = true
-  $('config').showModal()
+  showDialog($('config'))
   try {
     config = await inProject('settings')
     config.root = root
@@ -710,7 +722,7 @@ function openJob(id) {
   $('actions').replaceChildren()
   $('files').replaceChildren()
   $('doc').replaceChildren(el('p', { textContent: 'Loading…' }))
-  $('dialog').showModal()
+  showDialog($('dialog'))
   loadFiles()
 }
 

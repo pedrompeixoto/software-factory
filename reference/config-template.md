@@ -10,10 +10,10 @@ Every factory agent reads this file. Keep it short and true.
 - next: ask
 - watch: ask
 
-<!-- merge: `ask` opens a PR and waits for /factory:approve. `auto` lets the approver merge low-risk jobs with nobody looking.
+<!-- merge: `ask` opens a PR and waits for /factory:approve. `auto` lets the approver merge jobs with nobody looking, except those that change high-risk paths.
 base: the branch jobs start from and merge into. parallel: 1 to 3 jobs at once.
 next: what happens to tickets that automatic intake found ready. `ask` leaves them until you start them, with /factory:next or in the app. `auto` starts them by itself when a slot is free, in the order of the backlog, without asking for each. Tickets of outside authors still wait for you.
-watch: fixes CI, conflicts and clear review comments on a waiting PR, and replies to comments. `ask` starts only with /factory:watch. `auto` starts by itself for every PR that waits. With `merge: auto`, a watch may also merge a low-risk PR. -->
+watch: fixes CI, conflicts and clear review comments on a waiting PR, and replies to comments. `ask` starts only with /factory:watch. `auto` starts by itself for every PR that waits. With `merge: auto`, a watch may also merge a PR that changes no high-risk path, if the approver approves it again. -->
 
 ## Models
 
@@ -88,7 +88,13 @@ Files to copy from the main checkout, because git ignores them:
 
 ## Protected paths
 
-<!-- Files that never merge without a human here, one glob per line, such as `- migrations/**`. The factory checks these by itself. `.claude/**` and `.github/**` are always protected. -->
+<!-- Files that never merge without a human here, one glob per line, such as `- migrations/**`. The factory checks these by itself. `.claude/**` and `.github/**` are always protected. A path here has the level `high`. -->
+
+## Risk levels
+
+<!-- Optional: a level for paths, one per line, as `- <glob>: high` or `- <glob>: low`, such as `- core/**: high` and `- core/app/ui/**: low`. With `merge: auto`, a job that changes a `high` path waits for a human. The factory checks these by itself.
+The more specific path wins, so `low` makes an exception inside a `high` or protected path. If it isn't clear which one is more specific, `high` wins. A job has the highest level of its files. A path without a level isn't high.
+low: only lets the approver decide. It skips no check, review or rule. `.claude/**` and `.github/**` are always `high`. -->
 
 ## Always ask a human
 

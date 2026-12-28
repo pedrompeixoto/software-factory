@@ -47,6 +47,7 @@ The first command downloads the factory's program from this repo's releases to `
 | `/factory:pause <job-id>` | Stops a job's agents now, and keeps its work so far |
 | `/factory:resume <job-id>` | Goes on with a paused job from where it was |
 | `/factory:stop <job-id>` | Ends a job for good, and deletes nothing |
+| `/factory:talk <job-id>` | Interrupts a job's agent, so that you can [talk with it](#talk-with-an-agent). Add `end` to let it go on |
 | `/factory:watch <job-id or PR>` | Looks after an open PR until it is ready: a job's, or one that the factory didn't open, `#12` or its link. Add `stop` to end it |
 | `/factory:review <PR>` | Reviews an open PR that the factory didn't open, `#12` or its link, and posts the result on it |
 | `/factory:app` | Opens the desktop app, and downloads it the first time |
@@ -62,6 +63,18 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 - **Your approval doesn't survive a pause.** If you pause a job after you approved it and before it is merged, approve it again.
 - **A stopped job can't be resumed.** Its worktree, branch, PR and ticket stay, and so do its files in `.factory/`. Remove what you don't need. The factory doesn't take its ticket or backlog line by itself again, but `/factory:run` starts the work again as a new job.
 - **Only a Claude Code session can stop agents.** A click in the app waits until the connected session takes it, and agents of another session go on until they end. Their results don't count while the job is paused or stopped.
+
+### Talk with an agent
+
+`/factory:talk <job-id>` interrupts the agent that works on a job. It says where it is, and your next messages in the session go to it. `/factory:talk <job-id> end` lets the same agent go on from where it stopped.
+
+- **You can talk with** intake, the planner and the builder, also while it fixes what a review found. Not with the reviewers or the approver, and not during a fix of a [watched PR](#watching-a-pr).
+- **Nothing starts over.** The agent keeps its context, and the job keeps its stage and its worktree, also work that isn't committed. Only a command that was cut off may run again. After `/factory:pause`, the step runs again with a new agent.
+- **What you decide counts.** At the end, it is added to the job's `feedback.md`, which wins over the spec.
+- **During the talk, the agent is told to only read and answer.** That is an instruction and not a lock, but nothing it does counts as a result until you end the talk.
+- **Only you start and end a talk,** by typing the command, and only one can be open at a time.
+- **It works only in the session that started the agent.** If that session is gone, use `/factory:pause` and then `/factory:resume`. What was decided in the talk isn't noted then.
+- **The job keeps its slot** until you end the talk. There is no time limit.
 
 ## The app
 
@@ -82,16 +95,24 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 ## What stops a merge
 
-The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, no protected path changed, and the job had no conflicts that were resolved after you approved it. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
+The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, no high-risk path changed, and the job had no conflicts that were resolved after you approved it. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
 
-List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github/**` are always protected:
+Say which paths are high risk in `.claude/factory.md`. You can protect a wide folder, and make an exception for a safe place inside it:
 
 ```md
-## Protected paths
+## Risk levels
 
-- migrations/**
-- src/payments/**
+- core/**: high
+- core/app/ui/**: low
 ```
+
+- **`high`:** a job that changes one of these files waits for you. One such file is enough, whatever else the job changes.
+- **`low`:** an exception inside a `high` path. It only lets the approver decide, as for a path without a level. The reviews, the checks and all other rules above still apply, and the approver can still leave the job to you.
+- **The more specific path wins.** If it isn't clear which one that is, as with `**/*.sql` and `src/**`, `high` wins. A level that isn't exactly `low` counts as `high`, and a path that can't be read makes every file high.
+- **`.claude/**` and `.github/**` are always high.** No `low` path changes that.
+- **`## Protected paths` still works.** It lists paths without a level, such as `- migrations/**`, and each one is `high`.
+
+What else to know about merges:
 
 - **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command.
 - **Hooks also run in your other projects,** where they do nothing. In a project with a factory, they stop changes to the factory's own files, force-pushes to its branches, and `gh pr merge` for its PRs.
@@ -178,7 +199,7 @@ A PR that waits for you can fail its checks, get conflicts or collect comments. 
 
 - **It fixes** failed checks, merge conflicts and review comments that ask for a clear change. It retries a flaky check once, runs your checks before each push, and replies to comments.
 - **It leaves to you** design questions, unclear comments, failures that are also on your base branch, and changes to CI, deployment, secrets or dependencies that weren't planned. After 2 failed attempts at the same fix, it stops and asks.
-- **It merges only with `merge: auto`,** and only low-risk PRs. With `merge: ask`, the default, it never merges.
+- **It merges only with `merge: auto`,** and only PRs that change no high-risk path and that the approver approves again. With `merge: ask`, the default, it never merges.
 - **It never approves or force-pushes,** and is told never to skip or weaken a test.
 - **It checks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. A fix that is under way may take up to half an hour longer. In a new session, the next factory command except `board` and `init` picks the watch up again. Use auto mode for it: otherwise a check stops at the first permission prompt until you answer.
 - **To end it early,** use `/factory:watch <job-id> stop`. `/factory:approve`, `/factory:rework`, `/factory:pause` and `/factory:stop` end it too, and `/factory:resume` doesn't start it again. A fix that isn't pushed yet is taken out of the worktree and kept in a local branch, `factory-dropped/<job-id>-<n>`.
