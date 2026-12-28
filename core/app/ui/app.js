@@ -16,7 +16,7 @@ const RECENT = 5 // done jobs to show before "older"
 const QUIET = 5 // minutes without a step until a builder's card says so
 const REVIEWERS = [['ui-ux', 'UI / UX'], ['security', 'Security'], ['code', 'Code']]
 // reason_words in src/main.rs says the same in notifications, and must match
-const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed' }
+const REASONS = { input: 'Needs your answer', review: 'Stuck after review', pr: 'PR waiting for you', problem: 'Something failed', broken: 'Broke the base branch' }
 const MARKS = { pass: '✓', changes: '✕', running: '●', waiting: '–' }
 // 24 x 24 paths. The marks are from Simple Icons (CC0).
 const TICKET_ICONS = {
@@ -160,9 +160,19 @@ function readDate(text) {
   return isNaN(date) ? null : date
 }
 
-/** The stage, and a tag if the job's PR is being watched. Older boards have no `watch`. */
+/** If the job's merge broke the base branch, and that doesn't pass again yet. Older boards have no `broken`. */
+const isBroken = (job) => job.stage === 'merged' && job.broken === true
+
+/** The note of a broken job, and the link of the failed check at its end. */
+function brokenNote(job) {
+  const [, what, url] = (job.note ?? '').match(/^(.*?):? (https:\/\/\S+)$/) ?? [null, job.note ?? '', null]
+  return { what, url }
+}
+
+/** The stage, and a tag if the job's PR is being watched, or its merge broke the base branch. Older boards have no `watch`. */
 function tags(job) {
   const stage = el('span', { className: 'stage', textContent: stageName(job) })
+  if (isBroken(job)) return el('div', { className: 'tags' }, stage, el('span', { className: 'stage broke', textContent: REASONS.broken }))
   if (!job.watch || job.stage === 'merged') return stage
   const until = readDate(job.watch)
   const tag = el('span', { className: 'stage watched', textContent: until ? watchText(until) : 'Watched' })
@@ -235,7 +245,7 @@ function updateModels() {
   }
 }
 
-/** The ticket and the PR, or null without either. Only https:// addresses become links. The ticket's icon is optional. */
+/** The ticket, the PR and the check that a merge broke, or null without any. Only https:// addresses become links. The ticket's icon is optional. */
 function links(job, withIcon = false) {
   const link = (key, href, textContent) => {
     const a = el('a', { href, textContent })
@@ -250,7 +260,9 @@ function links(job, withIcon = false) {
     ticket.prepend(icon(TICKET_ICONS[ticketTool(url)]))
   }
   const pr = isHttps(job.pr) ? link('pr', job.pr, 'Open PR') : null
-  return ticket || pr ? el('div', { className: 'links' }, ticket, pr) : null
+  const failed = isBroken(job) ? brokenNote(job).url : null
+  const check = isHttps(failed) ? link('check', failed, 'Open failed check') : null
+  return ticket || pr || check ? el('div', { className: 'links' }, ticket, pr, check) : null
 }
 
 function latestRound(job) {
@@ -266,20 +278,32 @@ function latestRound(job) {
 }
 
 function card(job) {
-  const merged = job.stage === 'merged'
+  const broken = isBroken(job)
+  const merged = job.stage === 'merged' && !broken // one line is enough
   const name = job.title || job.id
   const title = el('button', { className: 'title', textContent: name, title: merged ? name : '' })
   title.dataset.key = 'title'
   title.dataset.job = job.id
-  const node = el('article', { className: `card ${job.stage}`, onclick: (e) => e.target.closest('a, .btn') || openJob(job.id) }, title)
+  const node = el('article', { className: `card ${broken ? 'broken' : job.stage}`, onclick: (e) => e.target.closest('a, .btn') || openJob(job.id) }, title)
   node.style.viewTransitionName = `job-${job.id}`
   if (merged) {
     node.append(age(job) ?? '')
     return node
   }
   node.append(el('div', { className: 'meta' }, tags(job), age(job)))
-  // The steps don't apply to a PR that is only reviewed or watched
-  if (!job.external && !HALTED.includes(job.stage)) node.append(progressBar(job))
+  if (broken) {
+    node.append(el('div', { className: 'why', textContent: brokenNote(job).what }))
+    for (const [key, what] of [['fixes', 'Its fix'], ['revert', 'Its revert']]) {
+      const other = jobs.find((j) => j[key] === job.id && !['merged', 'stopped'].includes(j.stage))
+      if (other) node.append(el('div', { className: 'sub', textContent: `${what} is under way: ${other.title || other.id}` }))
+    }
+    node.append(links(job, true) ?? '')
+    const actions = buttons(job)
+    if (actions.length) node.append(el('div', { className: 'actions' }, ...actions))
+    return node
+  }
+  // The steps don't apply to a PR that is only reviewed or watched, or that undoes a merge
+  if (!job.external && !job.revert && !HALTED.includes(job.stage)) node.append(progressBar(job))
   const model = el('div', { className: 'model', hidden: true })
   model.dataset.model = job.id
   const activity = el('div', { className: 'activity', hidden: true })
@@ -297,11 +321,12 @@ function card(job) {
 }
 
 function doneRows(list, open) {
-  const rows = list.map(card)
-  if (rows.length <= RECENT) return rows
+  const first = list.filter(isBroken).map(card) // these need the user, so they never go to "older"
+  const rows = list.filter((job) => !isBroken(job)).map(card)
+  if (rows.length <= RECENT) return [...first, ...rows]
   const summary = el('summary', { textContent: `${rows.length - RECENT} older` })
   summary.dataset.key = 'older'
-  return [...rows.slice(0, RECENT), el('details', { id: 'older', open }, summary, ...rows.slice(RECENT))]
+  return [...first, ...rows.slice(0, RECENT), el('details', { id: 'older', open }, summary, ...rows.slice(RECENT))]
 }
 
 /** Focuses a part of a job on the board, or its title if that part is gone, or "older" if the job is hidden there. */
@@ -373,7 +398,7 @@ async function poll() {
     }
     updateActivity()
     updateModels()
-    waiting = jobs.filter((j) => j.stage === 'needs-human').length
+    waiting = jobs.filter((j) => j.stage === 'needs-human' || isBroken(j) && j.commands?.includes('fix')).length
     const active = jobs.filter((j) => ACTIVE.includes(j.stage)).length
     $('status').className = ''
     $('status').textContent = `${active} active${waiting ? `, ${waiting} waiting for you` : ''}`
@@ -394,7 +419,7 @@ async function poll() {
 const ON_CARD = ['needs-human', 'ready', 'queued', 'watching', 'paused']
 const IN_PANEL = ['pause', 'stop'] // only there, to keep the cards calm
 const DO = {
-  approve: { name: 'Approve', main: true, title: 'Merge this job?', ok: 'Approve and merge', text: 'The factory merges the base branch in, runs the checks again, and then merges the PR.' },
+  approve: { name: 'Approve', main: true, title: 'Merge this job?', ok: 'Approve and merge', text: 'The factory merges the base branch in, runs the checks, and then merges the PR.' },
   answer: { name: 'Answer', main: true, title: 'Answer the questions', ok: 'Send', words: 'Your answer', questions: true },
   rework: { name: 'Rework', title: 'What should change?', ok: 'Send back', words: 'Your feedback for the builder' },
   start: { name: 'Start', main: true, title: 'Start this job?', ok: 'Start', text: 'It is planned, built and reviewed.' },
@@ -403,6 +428,8 @@ const DO = {
   pause: { name: 'Pause', title: 'Pause this job?', ok: 'Pause', text: 'Its agents are stopped now. Its work so far stays, and you can resume it later.' },
   resume: { name: 'Resume', main: true, title: 'Resume this job?', ok: 'Resume', text: 'It goes back to where it was. Work that was cut off runs again when a slot is free.' },
   stop: { name: 'Stop', title: 'Stop this job for good?', ok: 'Stop for good', careful: true, text: 'This is final: the job can’t be resumed. Its worktree, branch, PR and ticket stay as they are.' },
+  fix: { name: 'Fix', title: 'Fix what this merge broke?', ok: 'Start a fix', text: 'This starts a new job that repairs the base branch and keeps the change. It is planned, built and reviewed like any other job, so it takes longer than a revert.', words: 'What the builder should know (optional)' },
+  revert: { name: 'Revert', title: 'Undo this merge?', ok: 'Open a revert PR', text: 'This opens a PR that undoes the merge. Nothing merges until you approve that PR.' },
   review: { name: 'Review again', title: 'Review this PR?', ok: 'Review', text: 'This may run its code on this computer. The result is posted on the PR from your account.' },
 }
 
@@ -446,6 +473,7 @@ async function askFor(job, command) {
   if (text) body.push(el('div', { textContent: job.external && command === 'watch' ? `${text} This may run its code on this computer. The factory never merges it.` : text }))
   if (job.watch && IN_PANEL.includes(command)) body.push(el('div', { textContent: 'The watch ends. A fix that isn’t pushed yet is kept in a branch.' }))
   if (job.reason === 'review' && command === 'approve') body.push(el('div', { className: 'error', textContent: 'A reviewer still asks for changes. This merges it anyway.' }))
+  if (job.revert && command === 'approve') body.push(el('div', { textContent: 'This PR undoes a merge. No reviewer looked at it.' }))
   if (words) body.push(field('words', words, el('textarea')))
   ask({ title, ok, body, careful, send: (f) => inProject('act', { command, target: job.id, words: f.words ?? '' }) })
 }
@@ -685,7 +713,7 @@ function replaceInPanel(parent, ...nodes) {
 }
 
 function showFacts(job) {
-  const facts = JSON.stringify([job.stage, job.watch, job.ticket, job.pr, job.branch, job.commands, requests])
+  const facts = JSON.stringify([job.stage, job.watch, job.broken, job.note, job.ticket, job.pr, job.branch, job.commands, requests])
   if (facts === open.facts) return
   open.facts = facts
   replaceInPanel($('facts'), tags(job), links(job) ?? '',

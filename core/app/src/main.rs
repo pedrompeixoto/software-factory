@@ -4,7 +4,7 @@
 //! lists the open PRs, with the user's `gh`, when the user opens the dialog to choose one.
 //! It also reads the transcripts of the other agents that are at work, only for their model and effort, and those of all
 //! agents of a job that is open in the interface, only to count their tokens.
-//! A thread notifies the user when a job of any listed project needs them.
+//! A thread notifies the user when a job of any listed project needs them, or broke the base branch.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use factory_core::activity::{self, Readers};
@@ -12,7 +12,7 @@ use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
 use factory_core::text::clean;
-use factory_core::{Result, fail, github, models, review, rules, state, tickets, time, tokens};
+use factory_core::{Result, fail, github, models, review, state, tickets, time, tokens};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -73,7 +73,7 @@ fn projects() -> Result<Value> {
         .filter_map(Value::as_str)
         .map(|root| {
             let p = Project { root: root.into() };
-            let waiting = p.board().map_or(0, |b| board::jobs(&b).iter().filter(|j| j["stage"] == "needs-human").count());
+            let waiting = p.board().map_or(0, |b| board::jobs(&b).iter().filter(|j| j["stage"] == "needs-human" || board::needs_choice(&b, j)).count());
             json!({ "root": root, "name": p.name(), "there": p.path("board.json").exists(), "waiting": waiting })
         })
         .collect();
@@ -132,9 +132,9 @@ fn load(root: &str) -> Result<Value> {
     let mut all = p.board()?;
     let builders = builders(&p, &all);
     let models = models_at_work(&p, &all);
-    for job in all["jobs"].as_array_mut().into_iter().flatten() {
-        let can = rules::commands(text(job, "stage"), text(job, "reason"), job["external"] == true, !job["watch"].is_null(), job["auto"] == true);
-        job["commands"] = json!(can);
+    let can: Vec<Value> = board::jobs(&all).iter().map(|job| json!(board::commands(&all, job))).collect();
+    for (job, can) in all["jobs"].as_array_mut().into_iter().flatten().zip(can) {
+        job["commands"] = can;
     }
     let config = p.config().unwrap_or_else(|_| Config::parse(""));
     Ok(json!({
@@ -207,8 +207,7 @@ fn act(root: &str, command: &str, target: &str, words: &str) -> Result<()> {
         _ => {
             let all = p.board()?;
             let job = board::job(&all, &target).ok_or("That job isn't on the board any more.")?;
-            let can = rules::commands(text(job, "stage"), text(job, "reason"), job["external"] == true, !job["watch"].is_null(), job["auto"] == true);
-            if !can.contains(&command) {
+            if !board::commands(&all, job).contains(&command) {
                 return fail("The job has moved on, so that isn't possible any more.");
             }
             if ["rework", "answer"].contains(&command) && words.trim().is_empty() {
@@ -226,7 +225,7 @@ fn ask(p: &Project, command: &str, target: &str, words: &str) -> Result<()> {
     if project::requests(p)?.iter().any(|r| r["command"] == command && r["target"] == target && r["text"] == words) {
         return Ok(());
     }
-    if ["approve", "review", "watch"].contains(&command) {
+    if ["approve", "review", "watch", "revert", "fix"].contains(&command) {
         project::person_did(p, command, target)?;
     }
     project::request(p, command, target, words)
@@ -330,7 +329,17 @@ fn reason_words(reason: &str) -> &'static str {
         "review" => "Stuck after review",
         "pr" => "PR waiting for you",
         "problem" => "Something failed",
+        "broken" => "Broke the base branch",
         _ => "Needs you",
+    }
+}
+
+/// Why a job needs the user's attention, if it does. A merged job has no reason, but may have broken the base branch.
+fn reason(job: &Value) -> Option<&str> {
+    match text(job, "stage") {
+        "needs-human" => Some(text(job, "reason")),
+        "merged" if job["broken"] == true => Some("broken"),
+        _ => None,
     }
 }
 
@@ -350,11 +359,11 @@ impl Notice {
         if title.chars().count() > TITLE_LIMIT {
             title = title.chars().take(TITLE_LIMIT - 1).chain(['…']).collect();
         }
-        Notice { title, body: reason_words(text(job, "reason")) }
+        Notice { title, body: reason_words(reason(job).unwrap_or("")) }
     }
 }
 
-/// For each project, by its root, the id and reason of every job that waited for the user at the last look.
+/// For each project, by its root, the id and reason of every job that waited for the user, or had broken the base branch, at the last look.
 #[derive(Default)]
 struct Waiting(HashMap<String, HashSet<(String, String)>>);
 
@@ -370,8 +379,8 @@ impl Waiting {
             let project = Project { root: root.into() };
             let Ok(all) = project.board() else { continue };
             // A reason is only set when a job starts to wait, so another one means that it left and came back.
-            let key = |job: &Value| (text(job, "id").to_string(), text(job, "reason").to_string());
-            let jobs: Vec<&Value> = board::jobs(&all).iter().filter(|j| j["stage"] == "needs-human").collect();
+            let key = |job: &Value| (text(job, "id").to_string(), reason(job).unwrap_or("").to_string());
+            let jobs: Vec<&Value> = board::jobs(&all).iter().filter(|j| reason(j).is_some()).collect();
             let before = self.0.insert(root.to_string(), jobs.iter().map(|j| key(j)).collect());
             if let Some(before) = before {
                 notices.extend(jobs.iter().filter(|j| !before.contains(&key(j))).map(|j| Notice::new(&project, j)));
@@ -572,6 +581,19 @@ mod tests {
         act(name, "watch-pr", "#9", "").unwrap();
         assert!(project::take_proof(&p, "watch", "9").unwrap());
 
+        p.change("add", "m", "", &[("title", "M"), ("stage", "merged")]).unwrap();
+        assert!(act(name, "revert", "m", "").is_err(), "it broke nothing");
+        p.change("set", "m", "", &[("broken", "true")]).unwrap();
+        assert_eq!(load(name).unwrap()["jobs"][1]["commands"], json!(["fix", "revert"]));
+        act(name, "fix", "m", "Keep it.").unwrap();
+        assert!(project::requests(&p).unwrap().iter().any(|r| r["command"] == "fix" && r["target"] == "m" && r["text"] == "Keep it."));
+        assert!(project::take_proof(&p, "fix", "m").unwrap());
+        act(name, "revert", "m", "").unwrap();
+        assert!(project::requests(&p).unwrap().iter().any(|r| r["command"] == "revert" && r["target"] == "m"));
+        assert!(!project::take_proof(&p, "approve", "m").unwrap());
+        assert!(project::take_proof(&p, "revert", "m").unwrap());
+        assert!(!project::take_proof(&p, "revert", "m").unwrap());
+
         let asked = || project::requests(&p).unwrap().into_iter().filter(|r| r["command"] == "intake").collect::<Vec<_>>();
         assert!(act(name, "intake", "", "").unwrap_err().contains("No ticket tool"));
         assert!(asked().is_empty());
@@ -763,6 +785,24 @@ mod tests {
     }
 
     #[test]
+    fn notifies_once_when_a_merge_broke_the_base_branch() {
+        let p = project("base", "shop");
+        let mut waiting = Waiting::default();
+        let mut look = || waiting.look(listed(&[&p]));
+        let set = |broken: &str| p.change("set", "a", "", &[("broken", broken)]).unwrap();
+        p.change("add", "a", "", &[("title", "A"), ("stage", "merged")]).unwrap();
+        assert_eq!(look(), []);
+        set("true");
+        assert_eq!(look(), [notice("shop: A", "Broke the base branch")]);
+        assert_eq!(look(), []);
+        p.change("set", "a", "", &[("note", "Another note")]).unwrap();
+        assert_eq!(look(), []);
+        set("false");
+        assert_eq!(look(), [], "that it passes again needs nobody");
+        done(&p);
+    }
+
+    #[test]
     fn notifies_for_every_listed_project() {
         let (shop, blog) = (project("all", "shop"), project("all", "blog"));
         let mut waiting = Waiting::default();
@@ -814,14 +854,14 @@ mod tests {
     #[test]
     fn a_notification_is_safe_to_show() {
         let p = Project { root: "/x/shop".into() };
-        let of = |title: Value, reason: &str| Notice::new(&p, &json!({ "id": "a-job", "title": title, "reason": reason, "note": "A note" }));
+        let of = |title: Value, reason: &str| Notice::new(&p, &json!({ "id": "a-job", "stage": "needs-human", "title": title, "reason": reason, "note": "A note" }));
         for (reason, body) in
             [("input", "Needs your answer"), ("review", "Stuck after review"), ("pr", "PR waiting for you"), ("problem", "Something failed"), ("other", "Needs you")]
         {
             assert_eq!(of(json!("Add a cart"), reason), notice("shop: Add a cart", body));
         }
         let page = include_str!("../ui/app.js").lines().find(|l| l.starts_with("const REASONS")).unwrap();
-        for reason in ["input", "review", "pr", "problem"] {
+        for reason in ["input", "review", "pr", "problem", "broken"] {
             assert!(page.contains(&format!("{reason}: '{}'", reason_words(reason))), "ui/app.js says something else for {reason}");
         }
         for none in [json!(null), json!(""), json!(" \u{200b}")] {

@@ -3,7 +3,7 @@
 use factory_core::board::text;
 use factory_core::engine::Engine;
 use factory_core::project::{self, Project};
-use factory_core::{Result, fail, guard, review, state, tickets, time, watch};
+use factory_core::{Result, fail, follow, guard, review, state, tickets, time, watch};
 use serde_json::json;
 use std::io::Read;
 use std::time::Duration;
@@ -22,6 +22,9 @@ factory answer|rework <job>               with the user's words from .factory/in
 factory pause <job>                       stop its agents now, and keep its work and its place
 factory resume <job>                      go on with a paused job
 factory stop <job>                        end a job for good. Nothing is deleted or closed
+factory fix <job>                         start a job that fixes what a merge broke, with the user's words from .factory/inbox/<job>.md, if
+                                          there are any. The user must have asked, as for approve
+factory revert <job>                      open a PR that undoes a merge which broke the base branch. The user must have asked, as for approve
 factory talk <job>                        interrupt its agent, so that the user can talk with it. They must have typed it
 factory talk <job> end                    let the same agent go on, with what the user decided from .factory/inbox/<job>.md
 factory watch [<job or PR> [stop]]        start or stop a watch, or have all of them look now
@@ -86,6 +89,11 @@ fn run(args: &[&str]) -> Result<()> {
         ["pause", job] => go(|e| e.pause(job)),
         ["resume", job] => go(|e| e.resume(job)),
         ["stop", job] => go(|e| e.stop(job)),
+        ["revert", job] => go(|e| follow::revert(e, job)),
+        ["fix", job] => go(|e| {
+            let words = e.project.take_inbox(&format!("{job}.md")).unwrap_or_default();
+            follow::fix(e, job, &words)
+        }),
         ["talk", job] => go(|e| e.talk(job)),
         ["talk", job, "end"] => go(|e| {
             let words = e.project.take_inbox(&format!("{job}.md")).unwrap_or_default();
