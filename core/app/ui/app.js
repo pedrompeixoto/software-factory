@@ -356,6 +356,14 @@ function renderBoard() {
   else if (key === 'older') $('older')?.querySelector('summary').focus()
 }
 
+let moving = null // the last transition of the board
+
+/** Opens a dialog. Cards that still move would show over it, so they stop first. */
+function showDialog(dialog) {
+  moving?.skipTransition()
+  dialog.showModal()
+}
+
 async function poll() {
   updateAges()
   try {
@@ -381,8 +389,12 @@ async function poll() {
       jobs = data.jobs
       const first = !lastBoard
       lastBoard = text
-      if (first || !document.startViewTransition || $('dialog').open) renderBoard()
-      else document.startViewTransition(renderBoard)
+      // A transition is painted above everything, also above an open dialog
+      if (first || !document.startViewTransition || document.querySelector('dialog[open]')) renderBoard()
+      else {
+        moving = document.startViewTransition(renderBoard)
+        moving.ready.catch(() => {}) // it rejects when the transition is skipped
+      }
     }
     updateActivity()
     updateModels()
@@ -444,7 +456,7 @@ function ask({ title, ok, body, send, careful }) {
   $('ask-error').textContent = ''
   $('ask-body').replaceChildren(...body)
   submit = send
-  $('ask').showModal()
+  showDialog($('ask'))
   ;($('ask-body').querySelector('input, select, textarea') ?? $(careful ? 'ask-cancel' : 'ask-ok')).focus()
 }
 
@@ -620,7 +632,7 @@ $('settings').onclick = async () => {
   $('config-error').textContent = ''
   $('config-body').replaceChildren()
   $('config-save').disabled = true
-  $('config').showModal()
+  showDialog($('config'))
   try {
     config = await inProject('settings')
     config.root = root
@@ -738,7 +750,7 @@ function openJob(id) {
   $('actions').replaceChildren()
   $('files').replaceChildren()
   $('doc').replaceChildren(el('p', { textContent: 'Loading…' }))
-  $('dialog').showModal()
+  showDialog($('dialog'))
   loadFiles()
 }
 
