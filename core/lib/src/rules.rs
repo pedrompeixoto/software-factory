@@ -183,6 +183,11 @@ pub fn commands(stage: &str, reason: &str, external: bool, watched: bool, auto: 
     can
 }
 
+/// If the user can interrupt the agent of this step and talk with it. Reviews and the approval stay independent.
+pub fn can_talk(step: &str) -> bool {
+    ["intake", "plan", "build"].contains(&step)
+}
+
 /// How far a watch is, for its problems.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ci {
@@ -381,6 +386,16 @@ mod tests {
         for stage in ACTIVE.iter().chain(&crate::board::RESTING).chain(&["watching"]) {
             let can = commands(stage, "pr", true, false, false);
             assert!(!can.iter().any(|c| ["pause", "resume", "stop"].contains(c)), "the factory didn't open it: {stage}");
+        }
+    }
+
+    #[test]
+    fn only_three_agents_can_take_a_talk() {
+        for step in ["intake", "plan", "build"] {
+            assert!(can_talk(step), "{step}");
+        }
+        for step in ["ticket", "worktree", "setup", "review", "review-code", "approve", "merge", "checks", "fix", "x-start", "builder", ""] {
+            assert!(!can_talk(step), "{step}");
         }
     }
 
