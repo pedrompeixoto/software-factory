@@ -100,23 +100,27 @@ Actions are `spawn`, `resume`, `ask`, `tell`, `run-checks`, `wait` and `idle`. `
 
 1. The job is one that the factory built. An outside PR is never merged.
 2. The last round has three `PASS` verdicts, given for the commit that is being merged or for one that the approver has judged since.
-3. Either the user approved this job, or `merge` is `auto`, the approver wrote `APPROVE` for exactly this commit, the ticket isn't from an outsider, and no protected path changed.
+3. Either the user approved this job, or `merge` is `auto`, the approver wrote `APPROVE` for exactly this commit, the ticket isn't from an outsider, and no high-risk path changed.
 4. `BASE` is merged in, and the checks passed after that.
 5. The head on GitHub is the commit that was checked.
 
 If merging in `BASE` makes a new commit, `auto` needs a new `APPROVE`. A user's approval still holds, as it does today.
 
-**Protected paths** are matched by code. A new optional section in `.claude/factory.md` lists them:
+**High-risk paths** are matched by code. Two optional sections in `.claude/factory.md` list them:
 
 ```md
 ## Protected paths
 
 - reference/**
-- skills/**
-- scripts/**
+- core/**
+
+## Risk levels
+
+- skills/**: high
+- core/app/ui/**: low
 ```
 
-`.claude/**` and `.github/**` are always protected. The "Always ask a human" section stays, for rules that need judgment, and the approver still reads it. A project without the new section works as it does now.
+A path under `## Protected paths` is `high`. A `low` path is an exception to a `high` one only if it is clearly inside it, or is one exact file where the `high` one has a wildcard. Otherwise `high` wins. A job with one high file waits for a human. A level that isn't exactly `low` is `high`, and a path that can't be read makes every file high. `.claude/**` and `.github/**` are always high. The "Always ask a human" section stays, for rules that need judgment, and the approver still reads it. A project without these sections works as it does now.
 
 ## What this can and can't stop
 
@@ -214,7 +218,7 @@ Each step is a release of its own, and the factory works after each one.
 |---|---|---|---|
 | 1. State | `state`, `board`, lock, CI, releases, `scripts/factory` | `board.sh`, `state.sh`, `jq` | Same output as the scripts, and two writers at once lose nothing |
 | 2. Loop | `add`, `next`, `done`, `answer`, `rework` | Most of `loop.md` and `tickets.md` | A job runs from description to PR, also when cut off at any step |
-| 3. Merge | `merge`, protected paths, `guard` | The merge steps in `loop.md` | Every merge rule has a test that expects a refusal |
+| 3. Merge | `merge`, high-risk paths, `guard` | The merge steps in `loop.md` | Every merge rule has a test that expects a refusal |
 | 4. Watch | `watch`, outside PRs | Most of `watch-pr.md` and `review-pr.md` | A PR with failed CI, a conflict and a comment gets ready |
 | 5. Desktop app | The app, `factory app`, the list of projects | `python3`, the local server and its ports, `reference/dashboard.html` | The app shows what the dashboard shows now, for two projects in one window, and a job still runs without the app |
 

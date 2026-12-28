@@ -612,7 +612,7 @@ const MODELS = ['default', 'opus', 'sonnet', 'haiku', 'fable']
 const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max']
 const PER_AGENT = { Models: ['model', MODELS], Effort: ['effort', EFFORTS] }
 const FIELDS = {
-  'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge low-risk jobs with nobody looking.'],
+  'Settings merge': ['Merge', ['ask', 'auto'], 'ask: every PR waits for you. auto: the approver may merge jobs with nobody looking, except those that change high-risk paths.'],
   'Settings base': ['Base branch', null, 'Jobs start from it and merge into it.'],
   'Settings parallel': ['Jobs at once', ['1', '2', '3']],
   'Settings next': ['Auto start', ['ask', 'auto'], 'ask: ready tickets wait until you start them. auto: they start by themselves when a slot is free, except those of outside authors.'],
@@ -701,7 +701,7 @@ const pathsOf = (job) => [
   ['Comment', 'comment.md'], ['Pull request', 'pr.md'],
   ['Spec', 'spec.md'], ['Intake', 'intake.md'], ['Request', 'request.md'], ['Ticket', 'ticket.md'], ['Steps', 'steps'], ['Build', 'build.md'], ['Conflict', 'conflict.md'],
   ...(job.rounds ?? []).flatMap((_, i) => REVIEWERS.map(([key, name]) => [name, `round-${i + 1}/review-${key}.md`, `Round ${i + 1}`])),
-  ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Agents', 'agents.json'], ['Log', 'log.jsonl'],
+  ['PR text', 'pull-request.md'], ['Decision', 'decision.md'], ['Watch', 'watch.md'], ['Feedback', 'feedback.md'], ['Agents', 'agents.json'], ['Tokens', 'tokens'], ['Log', 'log.jsonl'],
 ]
 
 /** Replaces the content of a part of the panel. Focus stays on the same item, or goes to Close if that is gone. */
@@ -761,6 +761,7 @@ async function loadFiles() {
   showFacts(job)
   const all = await inProject('files', { id: job.id })
   all['agents.json'] = agentsOf(job, all)
+  if (all['agents.json']) all.tokens ??= '{}' // agents worked on it, but nothing is known about their tokens
   const found = pathsOf(job).filter(([, path]) => all[path] != null).map(([name, path, round]) => ({ name, path, round, text: all[path] }))
   if (open !== current) return
   if (!found.length) {
@@ -778,12 +779,14 @@ async function loadFiles() {
   if (id === current.text) return
   const doc = $('doc')
   const same = current.text?.startsWith(shown.path + '\n')
+  const top = doc.scrollTop
   const atEnd = doc.scrollHeight - doc.scrollTop - doc.clientHeight < 8
   if (shown.path === 'steps' && same && id.startsWith(current.text + '\n')) {
     doc.firstElementChild.append(...stepItems(id.slice(current.text.length + 1)))
   } else {
     doc.replaceChildren(...(shown.path === 'log.jsonl' ? log(shown.text) : shown.path === 'steps' ? [el('ul', { className: 'steps' }, ...stepItems(shown.text))]
-      : shown.path === 'agents.json' ? agents(shown.text) : markdown(shown.text)))
+      : shown.path === 'agents.json' ? agents(shown.text) : shown.path === 'tokens' ? tokens(shown.text) : markdown(shown.text)))
+    if (same) doc.scrollTop = top
   }
   current.text = id
   if (shown.path === 'steps' && (!same || atEnd)) doc.scrollTop = doc.scrollHeight
@@ -831,6 +834,41 @@ function agents(text) {
     group.ul.append(line)
   }
   return [list]
+}
+
+/** A number of tokens: short, with the full one in its tooltip. */
+function amount(n) {
+  if (n == null) return 'Not known'
+  const short = n < 1000 ? n : n < 999500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1).replace('.0', '')}M`
+  return el('span', { title: n.toLocaleString(), textContent: short })
+}
+
+/** One table of the tokens. Its rows are sorted already. */
+function tokenTable(key, title, column, rows, note) {
+  if (!rows.length) return []
+  const id = `tokens-${key}`
+  const head = (scope, ...content) => el('th', { scope }, ...content)
+  const table = el('table', {},
+    el('thead', {}, el('tr', {}, ...[column, 'Tokens', 'Cache reads'].map((name) => head('col', name)))),
+    el('tbody', {}, ...rows.map(({ name, round, tokens, reads }) =>
+      el('tr', {}, head('row', round ? `Round ${round}: ${name}` : name), el('td', {}, amount(tokens)), el('td', {}, amount(reads))))))
+  table.setAttribute('aria-labelledby', id)
+  return [el('h2', { id, textContent: title }), note ? el('p', { className: 'note', textContent: note }) : '', table]
+}
+
+/** What the job's tokens were spent on. */
+function tokens(text) {
+  const all = JSON.parse(text)
+  if (all.tokens == null) return [el('p', { textContent: 'Not known. Claude Code’s transcripts of this job are gone or can’t be read.' })]
+  return [
+    el('p', {}, all.incomplete ? 'At least ' : '', amount(all.tokens), ' tokens, and ', amount(all.reads), ' cache reads.',
+      all.incomplete ? ' Some transcripts are gone, so what they used is missing.' : ''),
+    el('p', { className: 'note', textContent: 'Tokens are input, output and cache writes. The Claude Code session that runs the factory isn’t included.' }),
+    ...tokenTable('steps', 'Steps', 'Step', all.steps),
+    ...tokenTable('agents', 'Agents', 'Agent', all.agents),
+    ...tokenTable('tools', 'Tools', 'Tool', all.tools, 'An estimate, since Claude Code counts tokens for each reply and not for each tool.'),
+    ...tokenTable('skills', 'Skills', 'Skill', all.skills, 'The skill that Claude Code names for a reply. Often it is the command that started the agent.'),
+  ]
 }
 
 /** The job's log, one line for each entry. */

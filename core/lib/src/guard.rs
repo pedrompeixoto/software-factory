@@ -39,7 +39,7 @@ fn typed(project: &Project, event: &Value) {
     if event["expansion_type"] != "slash_command" || event["agent_id"].is_string() {
         return;
     }
-    let args = event["command_args"].as_str().unwrap_or("").trim();
+    let args = event["command_args"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
     let command = match event["command_name"].as_str() {
         Some("factory:approve") => "approve",
         Some("factory:revert") => "revert",
@@ -50,9 +50,10 @@ fn typed(project: &Project, event: &Value) {
         }
         Some("factory:watch") if !args.is_empty() => "watch",
         Some("factory:review") => "review",
+        Some("factory:talk") => "talk",
         _ => return,
     };
-    let _ = project::person_did(project, command, args);
+    let _ = project::person_did(project, command, &args);
 }
 
 fn is_ours(path: &str) -> bool {
@@ -229,6 +230,17 @@ mod tests {
         event(json!({ "command_name": "factory:fix", "command_args": "a Keep the\nold name." }));
         assert!(!project::take_proof(&p, "revert", "a").unwrap());
         assert!(project::take_proof(&p, "fix", "a").unwrap());
+
+        event(json!({ "command_name": "factory:talk", "agent_id": "x" }));
+        event(json!({ "command_name": "factory:talk", "expansion_type": "other" }));
+        event(json!({ "command_name": "other:talk" }));
+        assert!(!project::take_proof(&p, "talk", "a").unwrap());
+        event(json!({ "command_name": "factory:talk", "command_args": " a   end " }));
+        assert!(!project::take_proof(&p, "talk", "a").unwrap(), "the end of a talk doesn't start one");
+        assert!(project::take_proof(&p, "talk", "a end").unwrap());
+        event(json!({ "command_name": "factory:talk" }));
+        assert!(!project::take_proof(&p, "talk", "a end").unwrap());
+        assert!(project::take_proof(&p, "talk", "a").unwrap());
         std::fs::remove_dir_all(p.root).unwrap();
     }
 }

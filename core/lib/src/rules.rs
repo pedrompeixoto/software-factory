@@ -120,7 +120,8 @@ pub struct Facts {
     pub approved_before_conflict: bool,
     pub decision: Option<Decision>,
     pub outside_author: bool,
-    pub protected: Vec<String>,
+    /// The changed files that are high risk.
+    pub high_risk: Vec<String>,
     /// `BASE` is merged in.
     pub up_to_date: bool,
     /// The commit that the checks passed for.
@@ -131,6 +132,12 @@ pub struct Facts {
     /// Nothing for a normal job. For a revert, if its branch has only the revert that the program made, and clean
     /// merges of the base branch.
     pub revert: Option<bool>,
+}
+
+/// Names up to three of the changed files that are high risk.
+pub fn high_risk_note(files: &[String]) -> String {
+    let more = if files.len() > 3 { ", and more" } else { "" };
+    format!("It changes high-risk paths: {}{more}.", files[..files.len().min(3)].join(", "))
 }
 
 /// The reasons why a job may not merge. Only an empty list lets it.
@@ -157,10 +164,7 @@ pub fn may_merge(f: &Facts) -> Vec<String> {
         need(approved, "The approver didn't approve exactly this commit.");
         need(!f.approved_before_conflict, "Its conflicts were resolved after you approved it, so it needs your approval again.");
         need(!f.outside_author, "Someone outside the project wrote the ticket.");
-        if !f.protected.is_empty() {
-            let more = if f.protected.len() > 3 { ", and more" } else { "" };
-            need(false, &format!("It changes protected paths: {}{more}.", f.protected[..f.protected.len().min(3)].join(", ")));
-        }
+        need(f.high_risk.is_empty(), &high_risk_note(&f.high_risk));
     }
     need(f.up_to_date, "The base branch has new commits that aren't merged in.");
     need(f.checked.as_deref() == Some(f.head.as_str()), "The checks didn't pass for this commit.");
@@ -222,6 +226,11 @@ pub fn commands(job: &Asked) -> Vec<&'static str> {
     };
     can.extend(["pause", "stop"]);
     can
+}
+
+/// If the user can interrupt the agent of this step and talk with it. Reviews and the approval stay independent.
+pub fn can_talk(step: &str) -> bool {
+    ["intake", "plan", "build"].contains(&step)
 }
 
 /// How far a watch is, for its problems.
@@ -429,7 +438,7 @@ mod tests {
             approved_before_conflict: false,
             decision: Some(Decision { approve: true, commit: head.clone() }),
             outside_author: false,
-            protected: vec![],
+            high_risk: vec![],
             up_to_date: true,
             checked: Some(head.clone()),
             remote_head: Some(head.clone()),
@@ -460,7 +469,7 @@ mod tests {
             ("stale decision", |f| f.decision.as_mut().unwrap().commit = "b".repeat(40)),
             ("approved before a conflict", |f| f.approved_before_conflict = true),
             ("outside author", |f| f.outside_author = true),
-            ("protected", |f| f.protected = vec!["scripts/x".into()]),
+            ("high risk", |f| f.high_risk = vec!["scripts/x".into()]),
         ];
         assert_eq!(may_merge(&good()), Vec::<String>::new());
         for (name, change) in both.iter().chain(&only_auto) {
@@ -482,6 +491,17 @@ mod tests {
     }
 
     #[test]
+    fn names_up_to_three_high_risk_files() {
+        let note = |files: &[&str]| high_risk_note(&files.iter().map(|f| f.to_string()).collect::<Vec<_>>());
+        assert_eq!(note(&["a"]), "It changes high-risk paths: a.");
+        assert_eq!(note(&["a", "b", "c"]), "It changes high-risk paths: a, b, c.");
+        assert_eq!(note(&["a", "b", "c", "d"]), "It changes high-risk paths: a, b, c, and more.");
+        let facts = Facts { high_risk: vec!["a".into()], ..good() };
+        assert_eq!(may_merge(&facts), [note(&["a"])]);
+        assert!(may_merge(&Facts { user: true, ..facts }).is_empty());
+    }
+
+    #[test]
     fn only_the_user_merges_a_stuck_job() {
         let stuck = Facts { stuck: true, verdicts: Some([Pass, Changes, Pass]), ..good() };
         assert!(!may_merge(&stuck).is_empty());
@@ -491,7 +511,7 @@ mod tests {
     #[test]
     fn a_revert_needs_the_user_and_no_review() {
         type Break = fn(&mut Facts);
-        let revert = Facts { user: true, auto: false, verdicts: None, reviewed: false, decision: None, protected: vec!["x".into()], revert: Some(true), ..good() };
+        let revert = Facts { user: true, auto: false, verdicts: None, reviewed: false, decision: None, high_risk: vec!["x".into()], revert: Some(true), ..good() };
         assert_eq!(may_merge(&revert), Vec::<String>::new());
         let rules: [(&str, Break); 8] = [
             ("no approval", |f| f.user = false),
@@ -627,6 +647,16 @@ mod tests {
         for stage in ACTIVE.iter().chain(&crate::board::RESTING).chain(&["watching"]) {
             let can = commands(&Asked { stage, reason: "pr", external: true, ..Asked::default() });
             assert!(!can.iter().any(|c| ["pause", "resume", "stop"].contains(c)), "the factory didn't open it: {stage}");
+        }
+    }
+
+    #[test]
+    fn only_three_agents_can_take_a_talk() {
+        for step in ["intake", "plan", "build"] {
+            assert!(can_talk(step), "{step}");
+        }
+        for step in ["ticket", "worktree", "setup", "review", "review-code", "approve", "merge", "checks", "fix", "x-start", "builder", ""] {
+            assert!(!can_talk(step), "{step}");
         }
     }
 

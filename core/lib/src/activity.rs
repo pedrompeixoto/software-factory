@@ -246,7 +246,7 @@ impl Reader {
 }
 
 /// `2026-01-01T12:00:00.123Z`, with or without the fraction.
-fn seconds(text: &str) -> Option<i64> {
+pub(crate) fn seconds(text: &str) -> Option<i64> {
     match text.split_once('.') {
         Some((start, rest)) if rest.ends_with('Z') => time::parse(&format!("{start}Z")),
         _ => time::parse(text),

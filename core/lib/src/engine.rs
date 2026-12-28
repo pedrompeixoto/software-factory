@@ -30,6 +30,11 @@ const OTHER_BRANCH: &str = "The worktree is on another branch.";
 const REVIEW_STEPS: [(&str, &str, &str); 3] =
     [("review-ui-ux", "ui-ux", "review-ui-ux.md"), ("review-security", "security", "review-security.md"), ("review-code", "code", "review-code.md")];
 
+/// What an interrupted agent gets. It may answer, and nothing more, until a message starts with `GO ON`.
+const TALK: &str = "The user interrupted you and wants to talk with you. Your step isn't over, and you will go on with it later.
+Answer now, in a few lines: what is done, what you were doing, what comes next, and what you are unsure about.
+The next messages are the user's own words, passed on to you. Until a message starts with GO ON, only read and answer: change no file, commit nothing, run nothing that has an effect, and don't finish your step. If the user asks for a change, say how you would make it, and make it after GO ON.";
+
 /// The board's stage for a step, for the steps that hold a slot.
 fn stage_of(step: &str) -> Option<&'static str> {
     Some(match step {
@@ -128,6 +133,7 @@ impl Engine {
     /// Moves a job to a step, and forgets the agents of an earlier run of it. Without a free slot it is queued.
     pub fn begin(&self, id: &str, step: &str) -> Result<()> {
         self.edit(id, |run| {
+            forget_talk(run); // one is left only if someone changed the stage by hand
             run["step"] = json!(step);
             keep_builder(run);
             run["tries"] = json!({});
@@ -337,6 +343,9 @@ impl Engine {
         for job in board::jobs(&self.project.board()?) {
             let id = text(job, "id");
             let run = self.project.run(id)?;
+            if run["talk"].is_object() {
+                continue;
+            }
             for (step, agent) in run["agents"].as_object().into_iter().flatten() {
                 if step != "builder" && agent["session"] == self.session.as_str() {
                     out.push(format!("{id} {step}"));
@@ -536,6 +545,10 @@ impl Engine {
             if job["stage"] == "merged" {
                 return follow::advance(self, id);
             }
+            if let Some(talk) = self.talk_of(&job)? {
+                self.tell_cut_off(id, &talk)?;
+                return Ok(vec![]);
+            }
             if watch::is_on(self, id)? && !["merge", "checks"].contains(&self.step(id, &job)?.as_deref().unwrap_or("")) {
                 return watch::advance(self, id);
             }
@@ -572,7 +585,7 @@ impl Engine {
             }
             "intake" => {
                 // A finished file from a session that was cut off still counts.
-                if first_line(self.project.read(id, "intake.md")).is_some_and(|l| l == "READY" || l == "NEEDS INPUT") {
+                if self.intake_is_finished(id) {
                     self.done(id, "intake", "pass")?;
                     return Ok(vec![]);
                 }
@@ -747,15 +760,15 @@ impl Engine {
             return self.human(id, "pr", "Ready to merge. Its conflicts were resolved after you approved it, so it needs your approval again.");
         }
         if approve && self.config.auto_merge() {
-            let protected = self.protected(id)?;
-            if !self.outside(id) && protected.is_empty() {
+            let high_risk = self.high_risk(id)?;
+            if !self.outside(id) && high_risk.is_empty() {
                 return self.begin(id, "merge");
             }
             self.publish(id)?;
-            let note = if protected.is_empty() {
+            let note = if high_risk.is_empty() {
                 "Someone outside the project wrote the ticket.".into()
             } else {
-                format!("Ready to merge. It changes protected paths, such as {}.", protected[0])
+                format!("Ready to merge. {}", rules::high_risk_note(&high_risk))
             };
             return self.human(id, "pr", &note);
         }
@@ -783,9 +796,9 @@ impl Engine {
         self.project.read(id, "ticket.md").is_some_and(|t| !inside(&t))
     }
 
-    fn protected(&self, id: &str) -> Result<Vec<String>> {
+    fn high_risk(&self, id: &str) -> Result<Vec<String>> {
         let changed = git::changed(&self.worktree(id), &format!("origin/{}", self.base(id)?), "HEAD")?;
-        Ok(self.config.protected_in(&changed))
+        Ok(self.config.high_risk_in(&changed))
     }
 
     // ---- Results -------------------------------------------------------------------------------
@@ -797,6 +810,11 @@ impl Engine {
             "paused" => return fail(format!("{id} is paused, so this result doesn't count. The user can go on with /factory:resume {id}.")),
             "stopped" => return fail(format!("{id} is stopped, so this result doesn't count.")),
             _ => {}
+        }
+        if self.talk_of(&job)?.is_some() {
+            return fail(format!(
+                "The user is talking with the agent of {id}, so this is no result. Show them its answer. Only they can end the talk, with /factory:talk {id} end."
+            ));
         }
         // Before the step's result changes the job: a new round or a merge would lose what this step was.
         let key = self.agent_of(id, step).map(|(key, _)| key);
@@ -875,6 +893,10 @@ impl Engine {
 
     fn tidy(&self, id: &str) -> Result<()> {
         self.tidy_dir(&self.worktree(id))
+    }
+
+    fn intake_is_finished(&self, id: &str) -> bool {
+        matches!(first_line(self.project.read(id, "intake.md")).as_deref(), Some("READY" | "NEEDS INPUT"))
     }
 
     fn intake_done(&mut self, id: &str) -> Result<()> {
@@ -1136,7 +1158,7 @@ impl Engine {
             approved_before_conflict: run["conflict"]["approved"] == true,
             decision,
             outside_author: self.outside(id),
-            protected: self.protected(id)?,
+            high_risk: self.high_risk(id)?,
             up_to_date: git::contains(&dir, &format!("origin/{base}"), "HEAD")?,
             checked: run["checked"].as_str().map(str::to_string),
             head: git::head(&dir)?,
@@ -1377,6 +1399,9 @@ impl Engine {
         }
         // An approval that wasn't used yet must not count later.
         while project::take_proof(&self.project, "approve", id)? {}
+        for target in [id.to_string(), format!("{id} end")] {
+            while project::take_proof(&self.project, "talk", &target)? {}
+        }
         let run = self.project.run(id)?;
         // Before the agents are forgotten, so that a second try still knows them if this fails.
         if run["step"] == "checks" && self.worktree(id).exists() {
@@ -1393,7 +1418,109 @@ impl Engine {
                 }
             }
         }
-        self.edit(id, |run| forget(&mut run["agents"], &gone))
+        self.edit(id, |run| forget(&mut run["agents"], &gone))?;
+        if self.talk_of(&self.job(id)?)?.is_some() {
+            self.project.change("set", id, "", &[("note", "null")])?;
+        }
+        self.edit(id, forget_talk)
+    }
+
+    // ---- Talks ---------------------------------------------------------------------------------
+
+    /// The open talk of a job. One on a job that someone moved by hand doesn't count.
+    fn talk_of(&self, job: &Value) -> Result<Option<Value>> {
+        let talk = self.project.run(text(job, "id"))?["talk"].clone();
+        Ok(Some(talk).filter(|t| t.is_object() && ACTIVE.contains(&text(job, "stage"))))
+    }
+
+    /// Tells a session once that the talk belongs to another one, which may be closed.
+    fn tell_cut_off(&mut self, id: &str, talk: &Value) -> Result<()> {
+        if talk["session"] == self.session.as_str() || talk["told"] == self.session.as_str() {
+            return Ok(());
+        }
+        let session = self.session.clone();
+        self.edit(id, |run| run["talk"]["told"] = json!(session))?;
+        self.tell(id, format!("Your talk with the {} of {id} was cut off. {}", who(text(talk, "step")), other_session(id)));
+        Ok(())
+    }
+
+    /// Interrupts the agent of a job, so that the user can talk with it. The job stays where it is.
+    pub fn talk(&mut self, id: &str) -> Result<()> {
+        if !project::take_proof(&self.project, "talk", id)? {
+            return fail(format!("There is no sign that the user wants to talk. Only they can start it: with /factory:talk {}, typed by them.", shown(id)));
+        }
+        let job = self.job(id)?;
+        if job["external"] == true {
+            return fail(format!("The factory didn't open the PR of {id}, so you can't talk with its agents."));
+        }
+        if watch::is_on(self, id)? {
+            return fail(format!("{id} is being watched, and the fix of a watched PR can't be interrupted. /factory:watch {id} stop ends the watch."));
+        }
+        if !ACTIVE.contains(&text(&job, "stage")) {
+            return fail(format!("{id} is {}, so no agent works on it now.", text(&job, "stage")));
+        }
+        let step = self.step(id, &job)?.unwrap_or_default();
+        if !rules::can_talk(&step) {
+            return fail(format!(
+                "{id} is in {}, but no agent that takes a talk is at work. You can only talk with intake, the planner and the builder.",
+                text(&job, "stage")
+            ));
+        }
+        for other in board::jobs(&self.project.board()?) {
+            let Some(talk) = self.talk_of(other)? else { continue };
+            let name = text(other, "id");
+            let end = if talk["session"] == self.session.as_str() { format!("End it with /factory:talk {name} end.") } else { other_session(name) };
+            return fail(format!("There is already a talk with the {} of {name}, and only one can be open. {end}", who(text(&talk, "step"))));
+        }
+        let agent = self.project.run(id)?["agents"][&step].clone();
+        let Some(to) = agent["agent"].as_str() else {
+            return fail(format!("No {} is at work on {id} yet, so there is nobody to talk with. Try again in a moment.", who(&step)));
+        };
+        if agent["session"] != self.session.as_str() {
+            return fail(format!("Another session started the {} of {id}, and only that session can talk with it.", who(&step)));
+        }
+        // What an earlier command left must not end this talk, or count as decided in it.
+        while project::take_proof(&self.project, "talk", &format!("{id} end"))? {}
+        self.project.take_inbox(&format!("{id}.md"));
+        self.edit(id, |run| run["talk"] = json!({ "step": step, "agent": to, "session": self.session }))?;
+        self.project.change("set", id, "", &[("note", &format!("You are talking with its {}.", who(&step)))])?;
+        let place = if step == "build" { format!(" Its work so far is in {}.", self.worktree(id).display()) } else { String::new() };
+        self.tell(id, format!("You are talking with the {} of {id}.{place} To let it go on, type /factory:talk {id} end.", who(&step)));
+        self.once.push(json!({ "do": "interrupt", "job": id, "step": step, "to": to, "prompt": TALK }));
+        Ok(())
+    }
+
+    /// Ends a talk, and lets the same agent go on. The words are what the user decided.
+    pub fn end_talk(&mut self, id: &str, words: &str) -> Result<()> {
+        if !project::take_proof(&self.project, "talk", &format!("{id} end"))? {
+            return fail(format!("There is no sign that the user ended the talk. Only they can: with /factory:talk {} end, typed by them.", shown(id)));
+        }
+        let job = self.job(id)?;
+        let Some(talk) = self.talk_of(&job)? else {
+            return fail(format!("There is no open talk with an agent of {id}."));
+        };
+        if talk["session"] != self.session.as_str() {
+            return fail(format!("This talk belongs to another session. {}", other_session(id)));
+        }
+        let step = text(&talk, "step");
+        let mut prompt = "GO ON. The user ended the talk. Continue the same step from where you stopped, and don't start over. A command that was cut off may have to run again. All your earlier instructions hold again, and the limits of the talk don't. Finish your files as usual.".to_string();
+        if !words.trim().is_empty() {
+            self.add_feedback(id, "Talk", words)?;
+            let file = self.project.job(id).join("feedback.md");
+            prompt = format!(
+                "{prompt}\nFirst read the new entry at the end of {}. It is what the user decided in the talk, and it wins over the spec and the request.",
+                file.display()
+            );
+        }
+        // `next` would take a finished intake.md as the result, before the agent has gone on.
+        if step == "intake" && self.intake_is_finished(id) {
+            self.project.drop_file(id, "intake.md");
+            prompt = format!("{prompt}\nYour intake.md was removed, because the talk came after it. Write it again.");
+        }
+        self.edit(id, |run| forget(run, &["talk"]))?;
+        self.project.change("set", id, "", &[("note", "null")])?;
+        self.once.push(json!({ "do": "go-on", "job": id, "step": step, "to": talk["agent"], "prompt": prompt }));
+        Ok(())
     }
 
     /// Takes a job out of the loop, and notes in `run.json` how it gets back.
@@ -1615,8 +1742,32 @@ fn keep_builder(run: &mut Value) {
 }
 
 /// The round of a key in `agents.json`, such as `round-1/review-code`.
-fn round_of(key: &str) -> Option<usize> {
+pub(crate) fn round_of(key: &str) -> Option<usize> {
     key.strip_prefix("round-")?.split('/').next()?.parse().ok()
+}
+
+/// Forgets a talk that isn't ended, and its agent, which still waits for the end.
+fn forget_talk(run: &mut Value) {
+    let step = text(&run["talk"], "step").to_string();
+    if !step.is_empty() {
+        forget(&mut run["agents"], &[&step, if step == "build" { "builder" } else { "" }]);
+    }
+    forget(run, &["talk"]);
+}
+
+/// The agent of a step that can take a talk, for a message.
+fn who(step: &str) -> &'static str {
+    match step {
+        "intake" => "intake agent",
+        "plan" => "planner",
+        _ => "builder",
+    }
+}
+
+fn other_session(id: &str) -> String {
+    format!(
+        "Only the session that started it can end it, with /factory:talk {id} end. Or use /factory:pause {id} and then /factory:resume {id}, which run the step again with a new agent. What was decided in the talk isn't noted then."
+    )
 }
 
 /// The user has decided again since a conflict, so their approval from before it no longer matters.

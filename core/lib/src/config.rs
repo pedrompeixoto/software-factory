@@ -6,7 +6,8 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 pub const AGENTS: [&str; 7] = ["intake", "planner", "builder", "review-ui-ux", "review-security", "review-code", "approver"];
 /// The sections with one line for each agent.
 pub const PER_AGENT: [&str; 2] = ["Models", "Effort"];
-const ALWAYS_PROTECTED: [&str; 2] = [".claude/**", ".github/**"];
+/// No low path is an exception to these.
+const ALWAYS_HIGH: [&str; 2] = [".claude/**", ".github/**"];
 
 pub struct Setting {
     pub section: &'static str,
@@ -21,6 +22,9 @@ pub struct Config {
     /// Entries under `## Models` and `## Effort` that are no agent: the section, the key and the value.
     pub no_agents: Vec<(&'static str, String, String)>,
     pub protected: Vec<String>,
+    /// The paths under `## Risk levels`. All that isn't clearly low is high.
+    pub high: Vec<String>,
+    pub low: Vec<String>,
     /// If the user listed protected paths. Without the section, only the built-in ones count.
     pub text: String,
 }
@@ -111,7 +115,16 @@ impl Config {
             .map(|l| l.trim().trim_matches('`').to_string())
             .filter(|l| !l.is_empty() && l != "None" && l != "None.")
             .collect();
-        Config { settings, no_agents, protected, text: plain }
+        let (mut high, mut low) = (Vec::new(), Vec::new());
+        for line in section(&plain, "## Risk levels").unwrap_or_default().lines().filter_map(|l| l.trim().strip_prefix("- ")) {
+            let bare = |s: &str| s.trim().trim_matches('`').trim().to_string();
+            if ["None", "None."].contains(&bare(line).as_str()) {
+                continue;
+            }
+            let (path, level) = line.rsplit_once(':').unwrap_or((line, ""));
+            if bare(level) == "low" { &mut low } else { &mut high }.push(bare(path));
+        }
+        Config { settings, no_agents, protected, high, low, text: plain }
     }
 
     /// A setting or a ticket setting. Models and efforts have `model` and `effort`, since `intake` is a key there too.
@@ -161,20 +174,53 @@ impl Config {
         })
     }
 
-    /// The changed paths that need a human. A pattern that can't be read protects everything.
-    pub fn protected_in(&self, changed: &[String]) -> Vec<String> {
-        let mut set = GlobSetBuilder::new();
-        for pattern in ALWAYS_PROTECTED.iter().copied().chain(self.protected.iter().map(String::as_str)) {
-            let pattern = pattern.trim_start_matches('/');
-            // A folder means everything in it.
-            let pattern = if pattern.ends_with('/') { format!("{pattern}**") } else { pattern.to_string() };
-            match GlobBuilder::new(&pattern).literal_separator(true).case_insensitive(true).build() {
-                Ok(glob) => set.add(glob),
-                Err(_) => return changed.to_vec(),
-            };
+    /// The changed files that are high risk, so they need a human. A path that can't be read makes every file high.
+    pub fn high_risk_in(&self, changed: &[String]) -> Vec<String> {
+        let read = |paths: &[String]| paths.iter().map(|p| RiskPath::new(p)).collect::<Option<Vec<_>>>();
+        let always = ALWAYS_HIGH.map(str::to_string);
+        let (Some(always), Some(protected), Some(high), Some(low)) = (read(&always), read(&self.protected), read(&self.high), read(&self.low)) else {
+            return changed.to_vec();
+        };
+        // `/` under `## Protected paths` matches nothing, as it always did. Under `## Risk levels` it is a mistake.
+        if high.iter().chain(&low).any(|p| p.glob.is_empty()) {
+            return changed.to_vec();
         }
-        let set = set.build().unwrap_or_else(|_| GlobSet::empty());
-        changed.iter().filter(|path| set.is_match(path)).cloned().collect()
+        let is_high = |file: &String| {
+            let mut highs = protected.iter().chain(&high).filter(|h| h.set.is_match(file));
+            always.iter().any(|a| a.set.is_match(file)) || highs.any(|h| !low.iter().any(|l| l.set.is_match(file) && l.is_exception_to(h)))
+        };
+        changed.iter().filter(|file| is_high(file)).cloned().collect()
+    }
+}
+
+/// A path under `## Protected paths` or `## Risk levels`.
+struct RiskPath {
+    /// In lower case, without `/` at the start, and with `folder/` as `folder/**`.
+    glob: String,
+    set: GlobSet,
+}
+
+impl RiskPath {
+    fn new(path: &str) -> Option<RiskPath> {
+        let path = path.trim_start_matches('/');
+        // A folder means everything in it.
+        let path = if path.ends_with('/') { format!("{path}**") } else { path.to_string() };
+        let glob = GlobBuilder::new(&path).literal_separator(true).case_insensitive(true).build().ok()?;
+        let set = GlobSetBuilder::new().add(glob).build().ok()?;
+        Some(RiskPath { glob: path.to_lowercase(), set })
+    }
+
+    /// If this low path is clearly more specific than a high one. If that can't be told, it isn't.
+    fn is_exception_to(&self, high: &RiskPath) -> bool {
+        let plain = |glob: &str| !glob.contains(['*', '?', '[', ']', '{', '}', '\\']);
+        let inside = if high.glob == "**" {
+            Some(self.glob.as_str())
+        } else {
+            let folder = high.glob.strip_suffix("/**").filter(|f| plain(f));
+            folder.and_then(|f| self.glob.strip_prefix(f)?.strip_prefix('/'))
+        };
+        // `core/**/*` is all of `core/**`, and not a part of it.
+        inside.is_some_and(|rest| rest.contains(char::is_alphanumeric)) || plain(&self.glob) && high.glob.contains(['*', '?', '[', '{'])
     }
 }
 
@@ -333,10 +379,85 @@ mod tests {
     #[test]
     fn protects_paths() {
         let c = Config::parse(TEXT);
-        let list = |paths: &[&str]| c.protected_in(&paths.iter().map(|p| p.to_string()).collect::<Vec<_>>()).len();
+        let list = |paths: &[&str]| c.high_risk_in(&paths.iter().map(|p| p.to_string()).collect::<Vec<_>>()).len();
         assert_eq!(list(&["src/a.rs", "README.md", "src/reference/x"]), 0);
         assert_eq!(list(&["reference/a/b.md", "scripts/x.sh", "Cargo.lock", ".claude/factory.md", ".GitHub/workflows/ci.yml"]), 5);
-        assert_eq!(Config::parse("## Protected paths\n- [\n").protected_in(&["a".into()]).len(), 1);
+        assert_eq!(Config::parse("## Protected paths\n- [\n").high_risk_in(&["a".into()]).len(), 1);
+    }
+
+    /// Which of these files are high risk, with these lines under `## Risk levels`.
+    fn high(levels: &[&str], files: &[&str]) -> Vec<String> {
+        let text = format!("## Risk levels\n\n{}\n\n## Next\n\n- **: high\n", levels.iter().map(|l| format!("- {l}\n")).collect::<String>());
+        Config::parse(&text).high_risk_in(&files.iter().map(|f| f.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_more_specific_path_wins() {
+        let cases: [(&[&str], &[&str], &[&str]); 18] = [
+            (&["core/**: high", "core/app/ui/**: low"], &["core/a.rs", "core/app/main.rs"], &["core/app/ui/app.js", "Core/App/UI/x/y", "README.md"]),
+            (&["core/: high", "/Core/app/ui/: low"], &["core/a.rs"], &["core/app/ui/app.js"]),
+            (&["core/**: high", "core/app/**: low", "core/app/keys/**: high"], &["core/a", "core/app/keys/a"], &["core/app/a"]),
+            (&["core/app/**: high", "core/**: low"], &["core/app/a"], &["core/a"]),
+            (&["core/**: high", "core/a.md: low"], &["core/b.md", "core/x/a.md"], &["core/a.md"]),
+            (&["core/*: high", "core/a.md: low"], &["core/b.md"], &["core/a.md"]),
+            (&["**/*.sql: high", "db/seed.sql: low"], &["db/a.sql"], &["db/seed.sql"]),
+            (&["core/**: high", "core/**: low"], &["core/a"], &[]),
+            (&["core/a.md: high", "core/a.md: low"], &["core/a.md"], &[]),
+            (&["core/a\\.md: high", "core/a.md: low"], &["core/a.md"], &[]),
+            (&["core/**: high", "core/**/*: low"], &["core/a", "core/b/c"], &[]),
+            (&["core/**: high", "core/*.md: low"], &["core/a.rs", "core/b/c.md"], &["core/a.md"]),
+            (&["core/**: high", "**: low"], &["core/a"], &["src/a"]),
+            (&["**: high", "**: low", "*/**: low"], &["a", "core/a"], &[]),
+            (&["**: high", "docs/**: low"], &["a", "core/a"], &["docs/a"]),
+            (&["**/*.sql: high", "src/**: low"], &["src/a.sql"], &["src/a.rs"]),
+            (&["{core,lib}/**: high", "core/app/**: low"], &["core/app/a"], &[]),
+            (&["core/**: high", "core-docs/**: low"], &["core/a"], &["core-docs/a"]),
+        ];
+        for (levels, is, is_not) in cases {
+            let files = [is, is_not].concat();
+            assert_eq!(high(levels, &files), is, "{levels:?}");
+            let backwards: Vec<&str> = levels.iter().rev().copied().collect();
+            assert_eq!(high(&backwards, &files), is, "{backwards:?}");
+        }
+    }
+
+    #[test]
+    fn one_high_file_is_enough() {
+        let files = ["core/app/ui/app.js", "README.md", "core/lib/a.rs", "core/app/ui/b.css"];
+        assert_eq!(high(&["core/**: high", "core/app/ui/**: low"], &files), ["core/lib/a.rs"]);
+    }
+
+    #[test]
+    fn a_low_path_can_be_an_exception_to_a_protected_one() {
+        let c = Config::parse("## Protected paths\n\n- core/\n- `scripts/**`\n\n## Risk levels\n\n- core/app/ui/**: low\n- scripts/**: low\n");
+        assert_eq!(c.high_risk_in(&["core/a".into(), "core/app/ui/a".into(), "scripts/a".into(), "b".into()]), ["core/a", "scripts/a"]);
+        assert!(Config::parse("## Protected paths\n\n- /\n").high_risk_in(&["a".into()]).is_empty(), "as before");
+    }
+
+    #[test]
+    fn no_level_opens_the_folders_that_are_always_high() {
+        let files = [".claude/x", ".GitHub/x"];
+        for levels in [["**: low", "*/**: low"], [".claude/**: low", ".github/**: low"], [".claude/x: low", ".GitHub/x: low"]] {
+            assert_eq!(high(&levels, &files), files, "{levels:?}");
+        }
+    }
+
+    #[test]
+    fn a_mistake_in_a_level_means_high() {
+        for level in [": lowish", ": Low", ": medium", ": low, I think", ":", ": ", ""] {
+            assert_eq!(high(&["core/**: high", &format!("core/a/**{level}"), &format!("src/**{level}")], &["core/a/b", "src/a", "b"]), ["core/a/b", "src/a"], "{level}");
+        }
+        for line in ["[: low", "[: high", "[", "{a: low", ": low", ": high", "``: low", "/: low", "/: high"] {
+            assert_eq!(high(&[line], &["a", "b/c"]), ["a", "b/c"], "{line}");
+        }
+        for line in ["`core/a/**`: low", "`core/a/**`: `low`", "`core/a/**: low`", "core/a/**:low"] {
+            assert_eq!(high(&["`core/**`: `high`", line], &["core/a/b", "core/b"]), ["core/b"], "{line}");
+        }
+        for line in ["None", "None.", "`None`"] {
+            assert!(high(&[line], &["a", "None", "None."]).is_empty(), "{line}");
+        }
+        assert_eq!(high(&["core/**: high", "x: low <!--", "core/a: low", "-->"], &["core/a"]), ["core/a"]);
+        assert!(high(&["x: low <!--", "core/**: high", "-->"], &["core/a"]).is_empty());
     }
 
     #[test]
