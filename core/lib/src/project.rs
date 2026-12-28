@@ -2,7 +2,7 @@
 
 use crate::board::{self, Change};
 use crate::config::Config;
-use crate::{Result, fail, time};
+use crate::{Result, fail, rules, time};
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -147,6 +147,16 @@ impl Project {
 
     pub fn save_run(&self, id: &str, run: &Value) -> Result<()> {
         write_json(&self.job(id).join("run.json"), run)
+    }
+
+    /// The commands that a job takes now. The app shows a button for each.
+    pub fn commands(&self, board: &Value, job: &Value) -> Vec<&'static str> {
+        rules::commands(&rules::Asked { merging: self.is_merging(job), ..board::asked(board, job) })
+    }
+
+    /// If a job that waited for the user is approved, and is being checked and merged. A broken `run.json` counts as no.
+    pub fn is_merging(&self, job: &Value) -> bool {
+        job["stage"] == "needs-human" && self.run(board::text(job, "id")).is_ok_and(|run| rules::is_merge_step(board::text(&run, "step")))
     }
 
     pub fn backlog(&self) -> String {

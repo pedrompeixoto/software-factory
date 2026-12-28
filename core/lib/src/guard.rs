@@ -116,7 +116,7 @@ fn merge(project: &Project, words: &[&str]) -> Option<String> {
     if job["stage"] == "stopped" {
         return Some(format!("The user stopped the factory's job {id}, so the factory doesn't merge this PR any more. The user can merge it on GitHub themselves."));
     }
-    let can = board::commands(&all, job).contains(&"approve");
+    let can = project.commands(&all, job).contains(&"approve");
     let how = if job["stage"] == "paused" {
         format!("The user paused that job. They can go on with /factory:resume {id}, or click Resume in the app.")
     } else if can {

@@ -70,7 +70,7 @@ pub fn print(p: &Project) -> String {
         let id = text(job, "id");
         let b = project::read_json(&p.job(id).join("base.json"), json!({})).unwrap_or(json!({}));
         if job["broken"] == true {
-            let can: Vec<String> = all.iter().flat_map(|b| board::commands(b, job)).map(|c| format!("/factory:{c} {}", clean(id))).collect();
+            let can: Vec<String> = all.iter().flat_map(|b| p.commands(b, job)).map(|c| format!("/factory:{c} {}", clean(id))).collect();
             let mut parts = vec![format!("- {}: broke it. {}", clean(id), clean(text(job, "note")))];
             parts.extend(all.iter().find_map(|b| board::still_open(b, id)));
             if !can.is_empty() {

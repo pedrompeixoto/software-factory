@@ -190,8 +190,9 @@ impl Engine {
         if let Some(other) = undoes.as_ref().filter(|_| reason == "problem") {
             note = if self.is_broken(other) { format!("{note} Stop it, and then use /factory:revert {other} again.") } else { format!("{note} Stop it.") };
         }
-        if self.project.run(id)?["conflict"]["approved"] == true {
-            // One that was typed before this stop was for other code.
+        let run = self.project.run(id)?;
+        if run["conflict"]["approved"] == true || rules::is_merge_step(text(&run, "step")) {
+            // One that was typed before this stop was for other code, or only repeated the approval that is used up now.
             while project::take_proof(&self.project, "approve", id)? {}
         }
         self.project.change("stop", id, "needs-human", &[("reason", reason), ("note", &note)])?;
@@ -1296,7 +1297,7 @@ impl Engine {
 
     pub fn need(&self, id: &str, command: &str) -> Result<Value> {
         let job = self.job(id)?;
-        let can = board::commands(&self.project.board()?, &job);
+        let can = self.project.commands(&self.project.board()?, &job);
         if can.contains(&command) {
             return Ok(job);
         }
@@ -1306,6 +1307,11 @@ impl Engine {
 
     /// The user's approval. Without proof that a person gave it, nothing happens.
     pub fn approve(&mut self, id: &str) -> Result<()> {
+        if self.project.is_merging(&self.job(id)?) {
+            // A second one must not count later, if this merge fails.
+            while project::take_proof(&self.project, "approve", id)? {}
+            return fail(format!("{id} is approved already. The factory is checking and merging it."));
+        }
         let job = self.need(id, "approve")?;
         if !project::take_proof(&self.project, "approve", id)? {
             return fail(format!(
@@ -1643,7 +1649,7 @@ impl Engine {
                 let board = self.project.board()?;
                 if !self.is_broken(other) {
                     "The base branch passes again without it.".into()
-                } else if board::commands(&board, &self.job(other)?).contains(&command) {
+                } else if self.project.commands(&board, &self.job(other)?).contains(&command) {
                     format!("/factory:{command} {other} makes a new one.")
                 } else {
                     board::still_open(&board, other).unwrap_or_default()

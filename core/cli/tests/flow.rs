@@ -1,5 +1,6 @@
 //! Whole runs of the `factory` command in temporary repos, with a fake `gh` and the agents' files written by hand.
 
+use factory_core::project::Project;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -100,6 +101,12 @@ impl World {
     fn job(&self, id: &str) -> Value {
         let board: Value = serde_json::from_str(&fs::read_to_string(self.file("board.json")).unwrap()).unwrap();
         board["jobs"].as_array().unwrap().iter().find(|j| j["id"] == id).unwrap().clone()
+    }
+
+    /// The commands that the app offers for a job.
+    fn can(&self, id: &str) -> Vec<&'static str> {
+        let project = Project { root: self.dir.join("app") };
+        project.commands(&project.board().unwrap(), &self.job(id))
     }
 
     /// Starts an agent for a step, which replies once with this model.
@@ -552,6 +559,74 @@ fn a_failed_check_or_a_refusal_stops_the_merge() {
     w.run("done change-a checks pass");
     assert!(w.job("change-a")["note"].as_str().unwrap().contains("prohibits"));
     assert_eq!(w.sh("git -C fake/repo.git show main:src/a.txt"), "one");
+}
+
+#[test]
+fn a_second_approval_does_not_disturb_the_merge() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    assert!(w.can("change-a").contains(&"approve"));
+    assert_eq!(short(&w.approve("change-a")), ["run checks"]);
+    assert_eq!(w.can("change-a"), ["rework", "watch", "pause", "stop"]);
+    w.types("factory:approve", "change-a");
+    w.types("factory:approve", "change-a");
+    let why = w.try_run("approve change-a").unwrap_err();
+    assert!(why.contains("change-a is approved already"), "{why}");
+    assert!(!fs::read_to_string(w.file("person.json")).unwrap().contains("approve"), "all of them are used up");
+    assert_eq!(w.progress("change-a")["step"], "checks");
+    w.run("done change-a checks pass");
+    assert_eq!(w.stage("change-a"), "merged");
+}
+
+#[test]
+fn an_approval_typed_during_the_checks_does_not_count_after_they_fail() {
+    let w = World::new(CONFIG);
+    w.until_pr("change-a", "Change a");
+    w.approve("change-a");
+    w.types("factory:approve", "change-a");
+    w.run("done change-a checks fail");
+    assert_eq!(w.can("change-a"), ["approve", "rework", "watch", "pause", "stop"]);
+    assert!(w.try_run("approve change-a").unwrap_err().contains("no sign that the user approved"));
+    assert_eq!(short(&w.approve("change-a")), ["run checks"]);
+    assert!(!w.can("change-a").contains(&"approve"));
+    w.run("pause change-a");
+    assert_eq!(w.can("change-a"), ["resume", "stop"]);
+    w.run("resume change-a");
+    assert_eq!(w.can("change-a"), ["approve", "rework", "watch", "pause", "stop"]);
+}
+
+#[test]
+fn a_stuck_job_or_a_revert_takes_no_second_approval() {
+    let w = World::new(CONFIG);
+    w.add("Change a");
+    w.intake("change-a");
+    w.plan("change-a", "src/a.txt");
+    for (round, words) in [(1, "two"), (2, "three"), (3, "four")] {
+        w.build("change-a", words);
+        w.review("change-a", round, ["PASS", "PASS", "CHANGES"]);
+    }
+    assert_eq!((w.can("change-a"), &w.job("change-a")["reason"]), (vec!["approve", "rework", "pause", "stop"], &json!("review")));
+    w.approve("change-a");
+    assert_eq!((w.can("change-a"), &w.job("change-a")["reason"]), (vec!["rework", "pause", "stop"], &json!("review")));
+    w.run("pause change-a");
+    w.run("resume change-a");
+    assert_eq!(w.can("change-a"), ["approve", "rework", "pause", "stop"]);
+    w.approve("change-a");
+    w.run("done change-a checks fail");
+    assert!(w.can("change-a").contains(&"approve"));
+
+    let w = World::new(CONFIG);
+    w.breaks();
+    w.reverts();
+    assert_eq!(w.can("revert-7"), ["approve", "pause", "stop"]);
+    w.approve("revert-7");
+    assert_eq!(w.can("revert-7"), ["pause", "stop"]);
+    w.run("done revert-7 checks fail");
+    assert_eq!(w.can("revert-7"), ["approve", "pause", "stop"]);
+    w.approve("revert-7");
+    w.run("pause revert-7");
+    w.run("resume revert-7");
+    assert_eq!(w.can("revert-7"), ["approve", "pause", "stop"]);
 }
 
 #[test]

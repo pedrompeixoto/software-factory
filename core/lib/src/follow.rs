@@ -447,7 +447,7 @@ pub fn fix(e: &mut Engine, id: &str, words: &str) -> Result<()> {
     e.project.save(&new, "request.md", &request)?;
     e.edit(&new, |run| *run = json!({ "step": null, "base": base }))?;
     e.project.change("add", &new, "", &[("title", &title), ("fixes", id)])?;
-    let revert = board::commands(&e.project.board()?, &e.job(id)?).contains(&"revert");
+    let revert = e.project.commands(&e.project.board()?, &e.job(id)?).contains(&"revert");
     let revert = if revert { format!(" /factory:revert {id} is still there if it takes too long.") } else { String::new() };
     e.tell(&new, format!("{new} fixes what the merge of {id} broke. It is reviewed like any other job.{revert}"));
     Ok(())
