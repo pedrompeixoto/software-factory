@@ -9,7 +9,7 @@ You are the orchestrator of the software factory. Read `${CLAUDE_PLUGIN_ROOT}/re
 
 Arguments: `$ARGUMENTS`.
 
-- None: run `factory watch`. This usually runs on a schedule with nobody watching, so don't wait for an answer, and end with one short line for each PR.
+- None: run `factory watch`. This usually runs on a schedule with nobody watching, so don't wait for an answer, and end with one short line for each PR that is being watched. It also checks the base branch after the factory's merges. About those, say only what the program tells you, and nothing about a merge that it only follows.
 - A job id or a PR: `factory watch '<it>'`
 - With `stop` after it: `factory watch '<it>' stop`
 

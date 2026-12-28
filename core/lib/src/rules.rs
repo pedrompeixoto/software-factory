@@ -52,10 +52,12 @@ pub struct Waiting<'a> {
     pub listed: bool,
     /// Also if nobody knows who wrote the ticket.
     pub outside_author: bool,
+    /// A merge of the factory broke the base branch, and it doesn't pass again yet.
+    pub base_broken: bool,
 }
 
 pub fn starts_by_itself(w: &Waiting) -> bool {
-    w.auto_next && w.stage == "ready" && w.auto && w.listed && !w.outside_author
+    w.auto_next && w.stage == "ready" && w.auto && w.listed && !w.outside_author && !w.base_broken
 }
 
 pub fn verdict(first_line: Option<&str>) -> Option<Verdict> {
@@ -127,6 +129,9 @@ pub struct Facts {
     pub head: String,
     /// The PR's head on GitHub.
     pub remote_head: Option<String>,
+    /// Nothing for a normal job. For a revert, if its branch has only the revert that the program made, and clean
+    /// merges of the base branch.
+    pub revert: Option<bool>,
 }
 
 /// Names up to three of the changed files that are high risk.
@@ -145,7 +150,11 @@ pub fn may_merge(f: &Facts) -> Vec<String> {
     };
     let approved = f.decision.as_ref().is_some_and(|d| d.approve && d.commit == f.head);
     need(!f.external, "The factory didn't open this PR, so it never merges it.");
-    if f.user {
+    if let Some(exact) = f.revert {
+        // Nobody reviews a revert, so the user decides, and only about what the program made.
+        need(f.user, "A revert always waits for the user's approval.");
+        need(exact, "Its branch has other changes than the revert, and nobody reviewed them. You can merge it on GitHub.");
+    } else if f.user {
         need(f.stuck || f.verdicts == Some([Verdict::Pass; 3]), "The last round doesn't have three PASS verdicts.");
         need(f.reviewed, "The branch doesn't contain the commit that was reviewed.");
     } else {
@@ -163,13 +172,45 @@ pub fn may_merge(f: &Facts) -> Vec<String> {
     no
 }
 
+/// What decides which commands a job takes. `board::commands` fills it in from the board.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Asked<'a> {
+    pub stage: &'a str,
+    pub reason: &'a str,
+    pub external: bool,
+    pub watched: bool,
+    pub auto: bool,
+    /// Its merge broke the base branch.
+    pub broken: bool,
+    /// Another job undoes it already.
+    pub undone: bool,
+    /// A job that fixes or undoes it is under way.
+    pub mending: bool,
+    /// It is itself the revert of another job.
+    pub revert: bool,
+}
+
 /// The commands that make sense for a job now. The app shows a button for each.
-pub fn commands(stage: &str, reason: &str, external: bool, watched: bool, auto: bool) -> Vec<&'static str> {
+pub fn commands(job: &Asked) -> Vec<&'static str> {
+    let Asked { stage, reason, external, watched, auto, .. } = *job;
     let mut can = match (external, stage) {
         (true, "watching") => return vec!["stop-watch"],
         (true, "reviewed" | "watched") => return vec!["review", "watch"],
         (true, _) => return vec![],
         (_, "paused") => return vec!["resume", "stop"],
+        // The user chooses. A fix that is under way can still turn out to take too long.
+        (_, "merged") if job.broken => {
+            let both = [("fix", !job.mending), ("revert", !job.undone)];
+            return both.into_iter().filter(|(_, can)| *can).map(|(command, _)| command).collect();
+        }
+        // Other commits would make it more than a revert. The user stops it instead, and asks for a new one.
+        (_, "needs-human") if job.revert => {
+            if reason == "pr" {
+                vec!["approve"]
+            } else {
+                vec![]
+            }
+        }
         (_, "ready") => vec!["start"],
         (_, "queued") if auto => vec!["start"],
         (_, "needs-human") => match reason {
@@ -225,6 +266,95 @@ pub fn after_check(ci: &Ci) -> Watch {
     }
 }
 
+// ---- The base branch after a merge ---------------------------------------------------------------
+
+/// How a check did on one commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Passed,
+    Failed,
+    Pending,
+    /// It ended without a result, such as a canceled run.
+    Unknown,
+    /// It was skipped, or the commit doesn't have it.
+    Absent,
+}
+
+/// Where a failure after a merge comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// It failed before the merge too.
+    Before,
+    Suspect,
+    /// The commit before is still being checked.
+    Wait,
+    /// Nobody can tell which merge did it.
+    Unclear,
+}
+
+/// `before` is how the check did on the commits before the merge, the nearest first.
+pub fn origin(before: &[Outcome]) -> Origin {
+    match before.iter().find(|o| **o != Outcome::Absent) {
+        Some(Outcome::Failed) => Origin::Before,
+        Some(Outcome::Pending) => Origin::Wait,
+        Some(Outcome::Unknown) => Origin::Unclear,
+        _ => Origin::Suspect,
+    }
+}
+
+/// How many seconds GitHub gets: to show the first check of a commit, and to replace an old result after a rerun.
+pub const GRACE: i64 = 120;
+
+/// If a commit without checks has none for good. `since` is when a look first found none.
+pub fn has_no_ci(since: Option<i64>, now: i64, late: bool) -> bool {
+    late || since.is_some_and(|at| now - at >= GRACE)
+}
+
+/// What a look at a followed merge found.
+#[derive(Debug, Clone, Copy)]
+pub struct Look {
+    pub pending: bool,
+    /// How many checks fail because of the merge.
+    pub caused: usize,
+    pub unclear: usize,
+    /// The time limit is over.
+    pub late: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Follow {
+    Wait,
+    /// Nothing to tell: it passed, or what fails did so before.
+    End,
+    Blame,
+    Unclear,
+    TimeLimit,
+}
+
+pub fn after_look(look: &Look) -> Follow {
+    if look.pending && !look.late {
+        Follow::Wait
+    } else if look.caused > 0 {
+        Follow::Blame
+    } else if look.pending {
+        Follow::TimeLimit
+    } else if look.unclear > 0 {
+        Follow::Unclear
+    } else {
+        Follow::End
+    }
+}
+
+/// If the base branch passes again. `broken` has, for each check that the merge broke, how it did from the tip of the
+/// branch back to the merge. `tip` has all checks of the tip.
+pub fn recovered(broken: &[Vec<Outcome>], tip: &[Outcome]) -> bool {
+    use Outcome::{Absent, Failed, Passed};
+    let newest = |all: &Vec<Outcome>| all.iter().find(|o| [Passed, Failed].contains(o)) == Some(&Passed);
+    let fixed = !broken.is_empty() && broken.iter().all(newest);
+    // A later fix may have renamed or removed the check.
+    fixed || tip.contains(&Passed) && tip.iter().all(|o| [Passed, Absent].contains(o))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,7 +378,7 @@ mod tests {
     /// Each case breaks one condition only, and that alone must stop the start.
     #[test]
     fn every_condition_stops_a_start() {
-        let good = Waiting { auto_next: true, stage: "ready", auto: true, listed: true, outside_author: false };
+        let good = Waiting { auto_next: true, stage: "ready", auto: true, listed: true, outside_author: false, base_broken: false };
         assert!(starts_by_itself(&good));
         for (name, bad) in [
             ("next: ask", Waiting { auto_next: false, ..good }),
@@ -258,6 +388,7 @@ mod tests {
             ("not from automatic intake", Waiting { auto: false, ..good }),
             ("not in the backlog", Waiting { listed: false, ..good }),
             ("outside author", Waiting { outside_author: true, ..good }),
+            ("broken base", Waiting { base_broken: true, ..good }),
         ] {
             assert!(!starts_by_itself(&bad), "{name}");
         }
@@ -312,6 +443,7 @@ mod tests {
             checked: Some(head.clone()),
             remote_head: Some(head.clone()),
             head,
+            revert: None,
         }
     }
 
@@ -377,8 +509,122 @@ mod tests {
     }
 
     #[test]
+    fn a_revert_needs_the_user_and_no_review() {
+        type Break = fn(&mut Facts);
+        let revert = Facts { user: true, auto: false, verdicts: None, reviewed: false, decision: None, high_risk: vec!["x".into()], revert: Some(true), ..good() };
+        assert_eq!(may_merge(&revert), Vec::<String>::new());
+        let rules: [(&str, Break); 8] = [
+            ("no approval", |f| f.user = false),
+            ("other changes", |f| f.revert = Some(false)),
+            ("external", |f| f.external = true),
+            ("behind", |f| f.up_to_date = false),
+            ("not checked", |f| f.checked = None),
+            ("checked another", |f| f.checked = Some("b".repeat(40))),
+            ("no branch", |f| f.remote_head = None),
+            ("pushed since", |f| f.remote_head = Some("b".repeat(40))),
+        ];
+        for (name, change) in rules {
+            let mut facts = revert.clone();
+            change(&mut facts);
+            assert_eq!(may_merge(&facts).len(), 1, "{name}");
+        }
+        // Not even with everything that lets a normal job merge without the user.
+        assert_eq!(may_merge(&Facts { revert: Some(true), ..good() }), ["A revert always waits for the user's approval."]);
+        // Without `revert`, the same facts aren't enough.
+        assert!(!may_merge(&Facts { revert: None, ..revert }).is_empty());
+    }
+
+    #[test]
+    fn commands_of_a_broken_job_and_of_a_revert() {
+        let merged = Asked { stage: "merged", broken: true, ..Asked::default() };
+        assert_eq!(commands(&merged), ["fix", "revert"]);
+        assert_eq!(commands(&Asked { mending: true, ..merged }), ["revert"], "a fix is under way");
+        assert_eq!(commands(&Asked { undone: true, ..merged }), ["fix"], "its revert is merged, and that didn't help");
+        assert!(commands(&Asked { undone: true, mending: true, ..merged }).is_empty(), "its revert waits");
+        assert!(commands(&Asked { broken: false, ..merged }).is_empty());
+        assert!(commands(&Asked { external: true, ..merged }).is_empty());
+        for stage in ACTIVE.iter().chain(&crate::board::RESTING).filter(|s| **s != "merged") {
+            let can = commands(&Asked { stage, reason: "pr", ..merged });
+            assert!(!can.contains(&"revert") && !can.contains(&"fix"), "{stage}");
+        }
+        for (stage, reason, can) in [
+            ("needs-human", "pr", "approve pause stop"),
+            ("needs-human", "problem", "pause stop"),
+            ("needs-human", "review", "pause stop"),
+            ("paused", "", "resume stop"),
+            ("stopped", "", ""),
+            ("merged", "", ""),
+        ] {
+            let job = Asked { stage, reason, revert: true, ..Asked::default() };
+            assert_eq!(commands(&job).join(" "), can, "{stage} {reason}");
+        }
+    }
+
+    #[test]
+    fn the_nearest_commit_with_the_check_decides() {
+        use Outcome::{Absent, Failed, Passed, Pending, Unknown};
+        for (before, from) in [
+            (&[][..], Origin::Suspect),
+            (&[Absent, Absent], Origin::Suspect),
+            (&[Passed, Failed], Origin::Suspect),
+            (&[Failed, Passed], Origin::Before),
+            (&[Absent, Failed], Origin::Before),
+            (&[Pending, Failed], Origin::Wait),
+            (&[Unknown, Passed], Origin::Unclear),
+        ] {
+            assert_eq!(origin(before), from, "{before:?}");
+        }
+    }
+
+    #[test]
+    fn a_commit_has_no_ci_after_two_looks() {
+        assert!(!has_no_ci(None, 1000, false));
+        assert!(!has_no_ci(Some(1000 - 119), 1000, false));
+        assert!(has_no_ci(Some(1000 - 120), 1000, false));
+        assert!(has_no_ci(None, 1000, true));
+    }
+
+    #[test]
+    fn follow_a_merge() {
+        let passed = Look { pending: false, caused: 0, unclear: 0, late: false };
+        for (look, next) in [
+            (passed, Follow::End),
+            (Look { late: true, ..passed }, Follow::End),
+            (Look { pending: true, ..passed }, Follow::Wait),
+            (Look { pending: true, caused: 1, ..passed }, Follow::Wait),
+            (Look { caused: 1, unclear: 1, ..passed }, Follow::Blame),
+            (Look { unclear: 1, ..passed }, Follow::Unclear),
+            (Look { pending: true, late: true, ..passed }, Follow::TimeLimit),
+            (Look { pending: true, caused: 1, late: true, ..passed }, Follow::Blame),
+        ] {
+            assert_eq!(after_look(&look), next, "{look:?}");
+        }
+    }
+
+    #[test]
+    fn a_broken_base_branch_recovers() {
+        use Outcome::{Absent, Failed, Passed, Pending, Unknown};
+        for (broken, tip, again) in [
+            (vec![vec![Failed]], vec![Failed], false),
+            (vec![vec![Passed, Failed]], vec![Passed, Failed], true),
+            (vec![vec![Pending, Unknown, Absent, Passed, Failed]], vec![Pending], true),
+            (vec![vec![Pending, Failed]], vec![Pending, Passed], false),
+            (vec![vec![Passed], vec![Failed]], vec![Passed, Failed], false),
+            (vec![vec![Failed, Passed]], vec![Failed], false),
+            // The check is gone, and all others pass.
+            (vec![vec![Absent, Failed]], vec![Passed, Absent], true),
+            (vec![vec![Absent, Failed]], vec![Passed, Unknown], false),
+            (vec![vec![Absent, Failed]], vec![Absent], false),
+            (vec![vec![Absent, Failed]], vec![], false),
+            (vec![], vec![], false),
+        ] {
+            assert_eq!(recovered(&broken, &tip), again, "{broken:?} {tip:?}");
+        }
+    }
+
+    #[test]
     fn commands_of_every_stage() {
-        let own = |stage: &str, reason: &str, watched: bool, auto: bool| commands(stage, reason, false, watched, auto).join(" ");
+        let own = |stage: &str, reason: &str, watched: bool, auto: bool| commands(&Asked { stage, reason, watched, auto, ..Asked::default() }).join(" ");
         for stage in ACTIVE {
             assert_eq!(own(stage, "", false, false), "pause stop", "{stage}");
         }
@@ -399,7 +645,7 @@ mod tests {
             assert_eq!(own(stage, reason, watched, auto), can, "{stage} {reason}");
         }
         for stage in ACTIVE.iter().chain(&crate::board::RESTING).chain(&["watching"]) {
-            let can = commands(stage, "pr", true, false, false);
+            let can = commands(&Asked { stage, reason: "pr", external: true, ..Asked::default() });
             assert!(!can.iter().any(|c| ["pause", "resume", "stop"].contains(c)), "the factory didn't open it: {stage}");
         }
     }

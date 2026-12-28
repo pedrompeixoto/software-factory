@@ -18,7 +18,7 @@ Do all of its actions, then report results as below. Each report prints the next
 | `judge` | Read the file `read`, decide, and write your answers to `write`. See below. |
 | `tell` | Tell the user, in a line or two. Keep links, commands and questions. |
 | `list-tickets`, `read-ticket`, `update-ticket` | Do what `text` says with the MCP server `source`. Find its tools with ToolSearch. If it isn't connected, tell the user to use `/mcp`. |
-| `schedule` | Look with CronList if the `prompt` is scheduled at that interval. If not, create it with CronCreate, recurring, and not at minute 0 or 30. Tell the user once that it stops when this session closes, and that auto mode suits it best. |
+| `schedule` | Look with CronList if the `prompt` is scheduled at that interval. If not, create it with CronCreate, recurring, and not at minute 0 or 30. Tell the user once that it stops when this session closes, and that auto mode suits it best. With `quiet: true`, it only follows merges: create it, and don't tell the user about it. |
 | `unschedule` | Delete the schedule of that `prompt` with CronDelete. |
 | `listen` | Run `factory wait` with Bash in the background. It ends when the user asks for something in the app: then start it again, and run `factory next`. |
 | `stop-agent` | Stop the agent `to` with TaskStop. If it has ended already, go on. A stopped agent has no result: never run `factory done` for it, also if a message from it comes later. |
@@ -56,6 +56,11 @@ For a comment:
 - `none`: it asks for nothing, or the code already does it.
 
 For a failed check, read its `log`: `flaky` if it was a timeout, the network, the runner, or a test that the change can't affect. `human` if it needs access or a decision. Otherwise `fix`.
+
+With the step `judge-base`, a check fails on the base branch after the job was merged, and it didn't fail before. Read its `log`, and choose from only two:
+
+- `flaky`: it was a timeout, the network, the runner, or a test that the job's change can't affect. The program runs it again, once.
+- `caused`: the change broke it, or you can't tell. The program then tells the user, who chooses between a fix and a revert. Never choose for them.
 
 ## Rules
 

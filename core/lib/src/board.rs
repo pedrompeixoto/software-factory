@@ -1,7 +1,7 @@
 //! `board.json`: the jobs, and the commands that change them. Fields that this version doesn't know are kept.
 
 use crate::text::shown;
-use crate::{Result, fail, time};
+use crate::{Result, fail, rules, time};
 use serde_json::{Map, Value, json};
 
 pub const ACTIVE: [&str; 5] = ["intake", "planning", "building", "reviewing", "approving"];
@@ -38,6 +38,51 @@ pub fn text<'a>(job: &'a Value, field: &str) -> &'a str {
     job[field].as_str().unwrap_or("")
 }
 
+/// The job that undoes another one. A stopped one doesn't count, so that the user can ask for a new one.
+pub fn undone_by<'a>(board: &'a Value, id: &str) -> Option<&'a Value> {
+    jobs(board).iter().find(|j| j["revert"] == id && j["stage"] != "stopped")
+}
+
+/// The jobs under way that fix or undo another one.
+pub fn menders<'a>(board: &'a Value, id: &str) -> Vec<&'a Value> {
+    jobs(board).iter().filter(|j| (j["fixes"] == id || j["revert"] == id) && !["merged", "stopped"].contains(&text(j, "stage"))).collect()
+}
+
+/// Names the jobs under way that fix or undo another one, for the user.
+pub fn still_open(board: &Value, id: &str) -> Option<String> {
+    let ids: Vec<&str> = menders(board, id).into_iter().map(|j| text(j, "id")).collect();
+    (!ids.is_empty()).then(|| format!("Still open: {}.", ids.join(", ")))
+}
+
+/// A job, the job that it fixes or undoes, the one which that fixes or undoes, and so on.
+pub fn fixed_by(board: &Value, id: &str) -> Vec<String> {
+    let mut all = vec![id.to_string()];
+    while let Some(next) = all.last().and_then(|id| job(board, id)).and_then(|j| j["fixes"].as_str().or(j["revert"].as_str())).filter(|n| !all.iter().any(|id| id == n)) {
+        all.push(next.to_string());
+    }
+    all
+}
+
+/// If a merge broke the base branch, and the user hasn't chosen yet between a fix and a revert.
+pub fn needs_choice(board: &Value, job: &Value) -> bool {
+    commands(board, job).contains(&"fix")
+}
+
+/// The commands that a job takes now.
+pub fn commands(board: &Value, job: &Value) -> Vec<&'static str> {
+    rules::commands(&rules::Asked {
+        stage: text(job, "stage"),
+        reason: text(job, "reason"),
+        external: job["external"] == true,
+        watched: !job["watch"].is_null(),
+        auto: job["auto"] == true,
+        broken: job["broken"] == true,
+        undone: undone_by(board, text(job, "id")).is_some(),
+        mending: !menders(board, text(job, "id")).is_empty(),
+        revert: job["revert"].is_string(),
+    })
+}
+
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 80
@@ -58,7 +103,9 @@ fn field(name: &str, value: &str) -> Result<Value> {
         "branch" | "builder" | "backlog" | "waitsFor" | "note" | "pr" => Ok(or_null(value)),
         "reason" if ["null", "input", "review", "pr", "problem"].contains(&value) => Ok(or_null(value)),
         "reason" => fail(format!("Unknown reason: {}.", shown(value))),
-        "auto" | "external" => match value {
+        "revert" | "fixes" if value == "null" || valid_id(value) => Ok(or_null(value)),
+        "revert" | "fixes" => fail(format!("The field {name} must be null or the id of a job.")),
+        "auto" | "external" | "broken" => match value {
             "true" => Ok(json!(true)),
             "false" => Ok(json!(false)),
             _ => fail(format!("The field {name} must be true or false.")),
@@ -138,7 +185,7 @@ pub fn apply(board: &mut Value, change: &Change) -> Result<Option<i64>> {
         let mut job = json!({
             "id": id, "title": null, "stage": "queued", "branch": format!("factory/{id}"), "slot": null,
             "builder": null, "backlog": null, "auto": false, "external": false, "ticket": null, "waitsFor": null,
-            "rounds": [], "reason": null, "note": null, "pr": null, "watch": null, "updated": now
+            "rounds": [], "reason": null, "note": null, "pr": null, "watch": null, "broken": false, "revert": null, "fixes": null, "updated": now
         });
         set_fields(&mut job)?;
         jobs.push(job);
@@ -292,6 +339,9 @@ mod tests {
             ("set", "a", "", &[("nope", "1")]),
             ("set", "a", "", &[("note", "1"), ("note", "2")]),
             ("set", "a", "", &[("watch", "soon")]),
+            ("set", "a", "", &[("broken", "null")]),
+            ("set", "a", "", &[("revert", "Not an id")]),
+            ("set", "a", "", &[("fixes", "Not an id")]),
             ("set", "a", "", &[("ticket", "{\"id\":\"1\"}")]),
             ("set", "x", "", &[("note", "1")]),
             ("verdict", "a", "", &[("code", "pass")]),
@@ -301,6 +351,42 @@ mod tests {
             assert!(change(&mut b, command, id, stage, pairs).is_err(), "{command} {stage} {pairs:?}");
             assert_eq!(b, before);
         }
+    }
+
+    #[test]
+    fn a_broken_job_is_undone_once() {
+        let mut b = with(&["a"]);
+        change(&mut b, "stop", "a", "merged", &[]).unwrap();
+        let of = |b: &Value, id: &str| commands(b, job(b, id).unwrap());
+        assert!(of(&b, "a").is_empty());
+        change(&mut b, "set", "a", "", &[("broken", "true")]).unwrap();
+        assert_eq!(of(&b, "a"), ["fix", "revert"]);
+        change(&mut b, "add", "f", "", &[("title", "F"), ("fixes", "a")]).unwrap();
+        assert_eq!(of(&b, "a"), ["revert"]);
+        assert!(!needs_choice(&b, job(&b, "a").unwrap()));
+        change(&mut b, "add", "g", "", &[("title", "G"), ("fixes", "f")]).unwrap();
+        assert_eq!(fixed_by(&b, "g"), ["g", "f", "a"]);
+        change(&mut b, "set", "a", "", &[("fixes", "g")]).unwrap();
+        assert_eq!(fixed_by(&b, "g"), ["g", "f", "a"], "a circle ends");
+        change(&mut b, "set", "a", "", &[("fixes", "null")]).unwrap();
+        change(&mut b, "set", "f", "", &[("fixes", "null"), ("revert", "a")]).unwrap();
+        assert_eq!(fixed_by(&b, "g"), ["g", "f", "a"], "the fix of a revert");
+        change(&mut b, "set", "f", "", &[("fixes", "a"), ("revert", "null")]).unwrap();
+        change(&mut b, "stop", "g", "stopped", &[]).unwrap();
+        change(&mut b, "stop", "f", "merged", &[]).unwrap();
+        assert!(needs_choice(&b, job(&b, "a").unwrap()));
+        assert_eq!(of(&b, "a"), ["fix", "revert"], "the fix didn't help");
+        change(&mut b, "add", "r", "", &[("title", "R"), ("stage", "needs-human"), ("reason", "pr"), ("revert", "a")]).unwrap();
+        assert!(of(&b, "a").is_empty());
+        assert_eq!(of(&b, "r"), ["approve", "pause", "stop"]);
+        change(&mut b, "stop", "r", "paused", &[]).unwrap();
+        assert!(of(&b, "a").is_empty());
+        change(&mut b, "stop", "r", "stopped", &[]).unwrap();
+        assert_eq!(of(&b, "a"), ["fix", "revert"]);
+        // A job of an older version has neither field.
+        let old = parse(r#"{ "jobs": [{ "id": "a", "stage": "merged" }, { "id": "b", "stage": "needs-human", "reason": "pr" }] }"#).unwrap();
+        assert!(of(&old, "a").is_empty());
+        assert_eq!(of(&old, "b"), ["approve", "rework", "watch", "pause", "stop"]);
     }
 
     #[test]

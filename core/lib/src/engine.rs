@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::project::{self, Lock, Project};
 use crate::rules::{self, Facts, Next, Verdict};
 use crate::text::{clean, public, section, shown};
-use crate::{Result, fail, git, github, models, review, tickets, time, watch};
+use crate::{Result, fail, follow, git, github, models, review, tickets, time, watch};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
@@ -185,7 +185,11 @@ impl Engine {
 
     /// Stops a job for a human, and tells the user.
     pub fn human(&mut self, id: &str, reason: &str, note: &str) -> Result<()> {
-        let note = one_line(note, "Something went wrong.");
+        let undoes = self.job(id)?["revert"].as_str().map(str::to_string);
+        let mut note = one_line(note, "Something went wrong.");
+        if let Some(other) = undoes.as_ref().filter(|_| reason == "problem") {
+            note = if self.is_broken(other) { format!("{note} Stop it, and then use /factory:revert {other} again.") } else { format!("{note} Stop it.") };
+        }
         if self.project.run(id)?["conflict"]["approved"] == true {
             // One that was typed before this stop was for other code.
             while project::take_proof(&self.project, "approve", id)? {}
@@ -205,6 +209,9 @@ impl Engine {
                 let intake = self.project.read(id, "intake.md").unwrap_or_default();
                 say = format!("{say}\n{}\nAnswer with /factory:answer {id} <answer>, or in the app.", section(&intake, "## Questions").unwrap_or_default());
             }
+            "problem" if undoes.is_some() => say = format!("{say} /factory:stop {id} stops it."),
+            _ if undoes.is_some() && !follow::is_exact(self, id).unwrap_or(true) => say = format!("{say} {pr} /factory:stop {id} ends it here."),
+            _ if undoes.is_some() => say = format!("{say} {pr} /factory:approve {id} tries again, and /factory:stop {id} ends it. Both are in the app too."),
             "problem" => say = format!("{say} Send it back with /factory:rework {id} <feedback>."),
             _ => {
                 let watch = if reason == "pr" { format!(", /factory:watch {id}") } else { String::new() };
@@ -212,10 +219,14 @@ impl Engine {
             }
         }
         self.tell(id, say);
-        if reason == "pr" && self.config.get("watch") == "auto" && !pr.is_empty() && self.project.run(id)?["watched"] != true {
+        if reason == "pr" && undoes.is_none() && self.config.get("watch") == "auto" && !pr.is_empty() && self.project.run(id)?["watched"] != true {
             watch::start(self, id)?;
         }
         Ok(())
+    }
+
+    fn is_broken(&self, id: &str) -> bool {
+        self.job(id).is_ok_and(|j| j["broken"] == true)
     }
 
     fn tries(&self, id: &str, step: &str) -> Result<u64> {
@@ -390,18 +401,26 @@ impl Engine {
         let path = self.project.path("session.json");
         let before = project::read_json(&path, json!({})).unwrap_or(json!({}));
         let intake = if self.config.get("source") == "none" { "off" } else { self.config.get("intake") };
-        let watching = watch::any(self)?;
-        let now = json!({ "session": self.session, "intake": intake, "watch": watching });
+        let fresh = before["session"] != self.session.as_str();
+        // Merges are followed on the schedule of the watches. The user hears of it only if there is a real watch.
+        let loud = watch::any(self)? || !fresh && before["watch"] == true;
+        let watching = watch::any(self)? || follow::any(self)?;
+        let kind = if watching && !loud { json!("quiet") } else { json!(watching) };
+        let now = json!({ "session": self.session, "intake": intake, "watch": kind });
         if before == now {
             return Ok(());
         }
-        let fresh = before["session"] != now["session"];
+        let was = !fresh && (before["watch"] == true || before["watch"] == "quiet");
         if intake != "off" && (fresh || before["intake"] != now["intake"]) {
             self.once.push(json!({ "do": "schedule", "prompt": "/factory:intake", "every": intake }));
         }
-        if watching && (fresh || before["watch"] != true) {
-            self.once.push(json!({ "do": "schedule", "prompt": "/factory:watch", "every": "5m" }));
-        } else if !watching && !fresh && before["watch"] == true {
+        if watching && (!was || before["watch"] != now["watch"]) {
+            let mut action = json!({ "do": "schedule", "prompt": "/factory:watch", "every": "5m" });
+            if !loud {
+                action["quiet"] = json!(true);
+            }
+            self.once.push(action);
+        } else if !watching && was {
             self.once.push(json!({ "do": "unschedule", "prompt": "/factory:watch" }));
         }
         if fresh {
@@ -469,6 +488,10 @@ impl Engine {
 
     /// If a job starts without the user, as soon as a slot is free.
     fn starts_by_itself(&self, id: &str) -> Result<bool> {
+        self.would_start(id, follow::base_broken(self)?)
+    }
+
+    fn would_start(&self, id: &str, base_broken: bool) -> Result<bool> {
         let job = self.job(id)?;
         let ticket = text(&job["ticket"], "id");
         let lines = tickets::unchecked(&self.project.backlog());
@@ -478,12 +501,19 @@ impl Engine {
             auto: job["auto"] == true,
             listed: lines.iter().filter_map(|l| tickets::of_line(l)).any(|(t, _, _)| t.eq_ignore_ascii_case(ticket)),
             outside_author: self.project.read(id, "ticket.md").is_none() || self.outside(id),
+            base_broken,
         }))
     }
 
     /// What to say about a ready job that the user has to start.
     fn how_to_start(&self, id: &str) -> String {
-        let why = if self.config.auto_next() && self.outside(id) { " It waits for you because someone outside the project wrote its ticket." } else { "" };
+        let why = if self.config.auto_next() && self.outside(id) {
+            " It waits for you because someone outside the project wrote its ticket.".to_string()
+        } else if follow::base_broken(self).unwrap_or(false) && self.would_start(id, false).unwrap_or(false) {
+            format!(" It waits because a merge broke {}, and starts by itself once that passes again.", self.config.get("base"))
+        } else {
+            String::new()
+        };
         format!("Start it with /factory:next, or in the app.{why}")
     }
 
@@ -511,6 +541,9 @@ impl Engine {
             let job = self.job(id)?;
             if HALTED.contains(&text(&job, "stage")) {
                 return Ok(vec![]);
+            }
+            if job["stage"] == "merged" {
+                return follow::advance(self, id);
             }
             if let Some(talk) = self.talk_of(&job)? {
                 self.tell_cut_off(id, &talk)?;
@@ -572,9 +605,7 @@ impl Engine {
                 }
                 Ok(vec![])
             }
-            "setup" => Ok(vec![self.chore(id, "setup", self.worktree(id), format!(
-                "Run the commands under `## Setup` in {}, and copy the files that it lists from {}. Skip a file that doesn't exist. Never copy signing keys or production secrets.",
-                self.project.config_path().display(), self.project.root.display()))]),
+            "setup" => Ok(vec![self.chore(id, "setup", self.worktree(id), self.setup_text())]),
             "build" => {
                 let run = self.project.run(id)?;
                 let mut extra = Vec::new();
@@ -593,12 +624,29 @@ impl Engine {
                 self.merge(id)?;
                 Ok(vec![])
             }
-            "checks" => Ok(vec![self.chore(id, "checks", self.worktree(id), format!(
-                "`{}` was merged in, and this is what will be merged. Run `## Setup` again, and then every check under `## Checks` in {} that applies to `git diff origin/{}...HEAD`. If something fails that has nothing to do with the change, find out if it also fails on `origin/{}`, and tell the user. Change no code and commit nothing.",
-                self.base(id)?, self.project.config_path().display(), self.base(id)?, self.base(id)?))]),
+            "checks" => {
+                let base = self.base(id)?;
+                // A revert has no build, so nothing has set its worktree up yet.
+                let setup = if self.job(id)?["revert"].is_string() {
+                    format!("This worktree wasn't set up before. {} Then run", self.setup_text())
+                } else {
+                    "Run `## Setup` again, and then".into()
+                };
+                Ok(vec![self.chore(id, "checks", self.worktree(id), format!(
+                    "`{base}` was merged in, and this is what will be merged. {setup} every check under `## Checks` in {} that applies to `git diff origin/{base}...HEAD`. If something fails that has nothing to do with the change, find out if it also fails on `origin/{base}`, and tell the user. Change no code and commit nothing.",
+                    self.project.config_path().display()))])
+            }
             "x-start" | "x-setup" | "x-comment" => review::act(self, id, step),
             _ => fail(format!("run.json has an unknown step: {}.", shown(step))),
         }
+    }
+
+    fn setup_text(&self) -> String {
+        format!(
+            "Run the commands under `## Setup` in {}, and copy the files that it lists from {}. Skip a file that doesn't exist. Never copy signing keys or production secrets.",
+            self.project.config_path().display(),
+            self.project.root.display()
+        )
     }
 
     fn make_worktree(&self, id: &str) -> Result<()> {
@@ -736,7 +784,13 @@ impl Engine {
         self.human(id, "pr", &note)
     }
 
+    /// If someone outside the project wrote the job's ticket, or that of a job that it fixes: the fix builds on the same text.
     pub fn outside(&self, id: &str) -> bool {
+        let Ok(board) = self.project.board() else { return true };
+        board::fixed_by(&board, id).iter().any(|id| self.outsiders_ticket(id))
+    }
+
+    fn outsiders_ticket(&self, id: &str) -> bool {
         // Only the lines above the description are the factory's own, and the title in them is the author's. So compare whole lines.
         let inside = |t: &str| t.lines().take_while(|l| *l != "## Description").any(|l| l == "- Outside author: no");
         self.project.read(id, "ticket.md").is_some_and(|t| !inside(&t))
@@ -767,6 +821,9 @@ impl Engine {
         self.note_agents(id, |all| models::fill(all, key.as_deref()));
         if watch::is_step(step) {
             return watch::done(self, id, step, result);
+        }
+        if step == follow::STEP {
+            return follow::done(self, id);
         }
         let now = self.step(id, &job)?.unwrap_or_default();
         let review = REVIEW_STEPS.iter().find(|(s, _, _)| *s == step);
@@ -1106,16 +1163,25 @@ impl Engine {
             checked: run["checked"].as_str().map(str::to_string),
             head: git::head(&dir)?,
             remote_head: git::remote_head(&dir, "origin", &format!("factory/{id}"))?,
+            revert: if job["revert"].is_string() { Some(follow::is_exact(self, id)?) } else { None },
         })
     }
 
     /// One step towards the merge. Everything is looked up again each time, so it can be cut off anywhere.
     fn merge(&mut self, id: &str) -> Result<()> {
         let (dir, repo, base, branch) = (self.worktree(id), self.repo()?, self.base(id)?, format!("factory/{id}"));
-        let number = github::number(text(&self.job(id)?, "pr"));
-        if let Some(number) = number {
-            match text(&github::pr(&self.project.root, &repo, number, "state")?, "state") {
-                "MERGED" => return self.merged(id),
+        let job = self.job(id)?;
+        let revert = job["revert"].is_string();
+        if let Some(number) = github::number(text(&job, "pr")) {
+            let pr = github::pr(&self.project.root, &repo, number, "state,headRefOid")?;
+            match text(&pr, "state") {
+                "MERGED" => {
+                    // This session, or one that was cut off, merged it.
+                    if pr["headRefOid"].is_string() && self.project.run(id)?["merging"] == pr["headRefOid"] {
+                        follow::start(self, id, number)?;
+                    }
+                    return self.merged(id);
+                }
                 "OPEN" => {}
                 _ => return self.human(id, "problem", "Its PR was closed without a merge."),
             }
@@ -1138,9 +1204,16 @@ impl Engine {
             }
         }
         let user = self.project.run(id)?["user"] == true;
+        if revert && !user {
+            return self.human(id, "pr", "It waits for your approval.");
+        }
         if !git::contains(&dir, &format!("origin/{base}"), "HEAD")? {
             let paths = git::merge(&dir, &format!("origin/{base}"))?;
             if !paths.is_empty() {
+                if revert {
+                    // A builder's commit would make it more than a revert, and nobody reviews it.
+                    return self.human(id, "problem", &format!("It has conflicts with {base}."));
+                }
                 return self.conflict(id, &paths);
             }
             if !user {
@@ -1164,9 +1237,11 @@ impl Engine {
         }
         let number = github::number(text(&self.job(id)?, "pr")).ok_or("The job has no PR.")?;
         self.project.log(id, json!({ "merge": number, "commit": head, "by": if user { "the user's approval" } else { "the approver" } }))?;
+        self.edit(id, |run| run["merging"] = json!(head))?;
         let tried = github::run(&dir, &["pr", "merge", &number.to_string(), "--repo", &repo, "--squash", "--match-head-commit", &head])?;
         for _ in 0..5 {
             if github::pr(&self.project.root, &repo, number, "state")?["state"] == "MERGED" {
+                follow::start(self, id, number)?;
                 return self.merged(id);
             }
             if !tried.ok() {
@@ -1174,6 +1249,7 @@ impl Engine {
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
+        self.edit(id, |run| forget(run, &["merging"]))?;
         let why = if tried.ok() { "It may wait in a merge queue.".into() } else { tried.reason() };
         self.human(id, "pr", &format!("GitHub didn't merge it. {why}"))
     }
@@ -1218,9 +1294,9 @@ impl Engine {
 
     // ---- What the user asks for ----------------------------------------------------------------
 
-    fn need(&self, id: &str, command: &str) -> Result<Value> {
+    pub fn need(&self, id: &str, command: &str) -> Result<Value> {
         let job = self.job(id)?;
-        let can = rules::commands(text(&job, "stage"), text(&job, "reason"), job["external"] == true, !job["watch"].is_null(), job["auto"] == true);
+        let can = board::commands(&self.project.board()?, &job);
         if can.contains(&command) {
             return Ok(job);
         }
@@ -1497,6 +1573,10 @@ impl Engine {
             }
             "ready" => self.project.change("stop", id, "ready", &[("note", note)]).map(drop)?,
             // Someone set the stage by hand.
+            "" if job["revert"].is_string() => {
+                self.edit(id, |run| run["step"] = Value::Null)?;
+                self.project.change("stop", id, "needs-human", &[("reason", "pr"), ("note", "It was paused by hand. No reviewer looked at it.")])?;
+            }
             "" if run["step"].is_null() => {
                 let note = "It was paused by hand, so the factory doesn't know where to go on.";
                 self.project.change("stop", id, "needs-human", &[("reason", "problem"), ("note", note)])?;
@@ -1556,7 +1636,22 @@ impl Engine {
             left.push(format!("the ticket {}", clean(ticket)));
         }
         let left = if left.is_empty() { String::new() } else { format!("\nThis stays: {}.", left.join(", ")) };
-        self.tell(id, format!("{} is stopped for good. /factory:run starts the work again, as a new job.{left}", clean(text(&job, "title"))));
+        let other = ["revert", "fixes"].into_iter().find_map(|field| Some((if field == "revert" { "revert" } else { "fix" }, job[field].as_str()?)));
+        let again = match other {
+            Some((command, other)) => {
+                while project::take_proof(&self.project, command, other)? {} // a new one needs a new command
+                let board = self.project.board()?;
+                if !self.is_broken(other) {
+                    "The base branch passes again without it.".into()
+                } else if board::commands(&board, &self.job(other)?).contains(&command) {
+                    format!("/factory:{command} {other} makes a new one.")
+                } else {
+                    board::still_open(&board, other).unwrap_or_default()
+                }
+            }
+            None => "/factory:run starts the work again, as a new job.".into(),
+        };
+        self.tell(id, format!("{} is stopped for good. {again}{left}", clean(text(&job, "title"))));
         Ok(())
     }
 
@@ -1617,6 +1712,8 @@ impl Engine {
                 "pause" => self.pause(target),
                 "resume" => self.resume(target),
                 "stop" => self.stop(target),
+                "revert" => follow::revert(self, target),
+                "fix" => follow::fix(self, target, words),
                 "start" => self.need(target, "start").and_then(|_| self.start_auto(target)),
                 "run" => self.add(target, words, None).map(drop),
                 // Older apps don't say how many.
