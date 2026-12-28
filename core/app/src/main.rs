@@ -3,7 +3,7 @@
 //! come from the builder's transcript in Claude Code's own folder. The only command of its own that it runs on a project
 //! lists the open PRs, with the user's `gh`, when the user opens the dialog to choose one.
 //! It also reads the transcripts of the other agents that are at work, only for their model and effort, and those of all
-//! agents of the jobs on the board, only for the number of tokens that they used.
+//! agents of the jobs on the board, only to count their tokens.
 //! A thread notifies the user when a job of any listed project needs them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -12,8 +12,7 @@ use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
 use factory_core::text::clean;
-use factory_core::tokens::{self, Tokens};
-use factory_core::{Result, fail, github, models, review, rules, state, tickets, time};
+use factory_core::{Result, fail, github, models, review, rules, state, tickets, time, tokens};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -44,12 +43,12 @@ fn readers() -> MutexGuard<'static, Readers> {
     READERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The same for the tokens of the jobs.
+static TOKENS: LazyLock<Mutex<tokens::Readers>> = LazyLock::new(|| Mutex::new(tokens::Readers::new(activity::claude_home())));
+
 fn list() -> Result<Value> {
     project::read_json(&project::home()?.join("projects.json"), json!({}))
 }
-
-/// The tokens that were counted in the transcripts so far. It stays in memory too.
-static TOKENS: LazyLock<Mutex<Tokens>> = LazyLock::new(|| Mutex::new(Tokens::new(activity::claude_home())));
 
 /// Only a project on the list. The interface can't name any other folder.
 fn open(root: &str) -> Result<Project> {
@@ -156,7 +155,7 @@ fn load(root: &str) -> Result<Value> {
     }))
 }
 
-/// The files of one job, by name, and the steps of its builder.
+/// The files of one job, by name, the steps of its builder, and what its tokens were spent on.
 #[tauri::command(async)]
 fn files(root: &str, id: &str) -> Result<Value> {
     let p = open(root)?;
@@ -177,6 +176,9 @@ fn files(root: &str, id: &str) -> Result<Value> {
         if !steps.is_empty() {
             out["steps"] = json!(steps.join("\n")); // not a file: it is never written to disk
         }
+    }
+    if let Some(summary) = TOKENS.lock().unwrap_or_else(PoisonError::into_inner).summary(&p, id) {
+        out["tokens"] = json!(summary.to_string()); // not a file either
     }
     // The model of a running step isn't in the file yet. Only the `factory` command writes it.
     if let Some(mut agents) = p.read(id, "agents.json").and_then(|t| models::entries(&t)) {
@@ -673,6 +675,9 @@ mod tests {
         assert!(!now["jobs"].to_string().contains("84k"), "the board isn't drawn again for a number");
         p.change("stop", "a", "paused", &[]).unwrap();
         assert_eq!(load(name).unwrap()["tokens"], json!({ "a": "84k tokens" }), "it stays while the job waits");
+        for id in ["t1", "t2"] {
+            std::fs::remove_file(folder.join(format!("agent-{id}.jsonl"))).unwrap();
+        }
 
         let kept = r#"{ "build": { "agent": "builder", "id": "a1", "session": "s1", "model": null }, "odd": 1 }"#;
         p.save("a", "agents.json", kept).unwrap();
@@ -686,6 +691,20 @@ mod tests {
             p.save("a", "agents.json", broken).unwrap();
             assert!(files(name, "a").unwrap()["agents.json"].is_null());
         }
+
+        p.drop_file("a", "agents.json");
+        assert!(files(name, "a").unwrap()["tokens"].is_null(), "no transcript names the job");
+        let prompt = line("user", "2026-01-01T10:00:00Z", json!(format!("CONFIG: x\nJOB: {}", p.job("a").display())));
+        let reply = json!({ "type": "assistant", "attributionAgent": "factory:builder", "message": { "id": "m1", "usage": { "output_tokens": 5 } } });
+        std::fs::write(folder.join("agent-t1.jsonl"), format!("{prompt}{reply}\n")).unwrap();
+        let before = std::fs::read_dir(p.job("a")).unwrap().count();
+        let spent: Value = serde_json::from_str(files(name, "a").unwrap()["tokens"].as_str().unwrap()).unwrap();
+        assert_eq!((&spent["tokens"], &spent["steps"]), (&json!(5), &json!([{ "name": "Build", "tokens": 5, "reads": 0 }])));
+        assert_eq!(std::fs::read_dir(p.job("a")).unwrap().count(), before, "it writes no file");
+        std::fs::remove_file(folder.join("agent-t1.jsonl")).unwrap();
+        p.save("a", "agents.json", kept).unwrap();
+        let spent: Value = serde_json::from_str(files(name, "a").unwrap()["tokens"].as_str().unwrap()).unwrap();
+        assert_eq!((&spent["tokens"], &spent["incomplete"]), (&Value::Null, &json!(true)), "only agents.json knows the agent");
 
         let change = |value: &str| vec![("Settings".to_string(), "merge".to_string(), value.to_string())];
         assert!(save_settings(name, "older", text, change("auto")).is_err());
