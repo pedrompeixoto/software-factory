@@ -172,7 +172,7 @@ pub fn may_merge(f: &Facts) -> Vec<String> {
     no
 }
 
-/// What decides which commands a job takes. `board::commands` fills it in from the board.
+/// What decides which commands a job takes. `board::asked` fills it in from the board, and `Project::commands` adds `merging`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Asked<'a> {
     pub stage: &'a str,
@@ -188,6 +188,13 @@ pub struct Asked<'a> {
     pub mending: bool,
     /// It is itself the revert of another job.
     pub revert: bool,
+    /// It is approved, and is being checked and merged.
+    pub merging: bool,
+}
+
+/// If this step takes an approved job to its merge.
+pub fn is_merge_step(step: &str) -> bool {
+    ["merge", "checks"].contains(&step)
 }
 
 /// The commands that make sense for a job now. The app shows a button for each.
@@ -224,6 +231,9 @@ pub fn commands(job: &Asked) -> Vec<&'static str> {
         (_, stage) if ACTIVE.contains(&stage) => vec![],
         _ => return vec![],
     };
+    if job.merging && stage == "needs-human" {
+        can.retain(|command| *command != "approve");
+    }
     can.extend(["pause", "stop"]);
     can
 }
@@ -648,6 +658,21 @@ mod tests {
             let can = commands(&Asked { stage, reason: "pr", external: true, ..Asked::default() });
             assert!(!can.iter().any(|c| ["pause", "resume", "stop"].contains(c)), "the factory didn't open it: {stage}");
         }
+    }
+
+    #[test]
+    fn an_approved_job_takes_no_second_approval() {
+        for (reason, watched, revert, can) in [
+            ("pr", false, false, "rework watch pause stop"),
+            ("pr", true, false, "rework stop-watch pause stop"),
+            ("review", false, false, "rework pause stop"),
+            ("pr", false, true, "pause stop"),
+        ] {
+            let job = Asked { stage: "needs-human", reason, watched, revert, ..Asked::default() };
+            assert_eq!(commands(&Asked { merging: true, ..job }).join(" "), can, "{reason}");
+            assert_eq!(commands(&job).join(" "), format!("approve {can}"), "{reason}");
+        }
+        assert!(is_merge_step("merge") && is_merge_step("checks") && !is_merge_step("approve") && !is_merge_step(""));
     }
 
     #[test]

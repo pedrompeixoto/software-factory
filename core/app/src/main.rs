@@ -140,17 +140,19 @@ fn tokens_used(p: &Project, all: &Value) -> Value {
 #[tauri::command(async)]
 fn load(root: &str) -> Result<Value> {
     let p = open(root)?;
+    // Before the board: a request that the session takes in between would otherwise bring its button back.
+    let requests = project::requests(&p)?;
     let mut all = p.board()?;
     let builders = builders(&p, &all);
     let models = models_at_work(&p, &all);
     let tokens = tokens_used(&p, &all);
-    let can: Vec<Value> = board::jobs(&all).iter().map(|job| json!(board::commands(&all, job))).collect();
+    let can: Vec<Value> = board::jobs(&all).iter().map(|job| json!(p.commands(&all, job))).collect();
     for (job, can) in all["jobs"].as_array_mut().into_iter().flatten().zip(can) {
         job["commands"] = can;
     }
     let config = p.config().unwrap_or_else(|_| Config::parse(""));
     Ok(json!({
-        "jobs": all["jobs"], "builders": builders, "models": models, "tokens": tokens, "connected": state::listening(&p), "requests": project::requests(&p)?,
+        "jobs": all["jobs"], "builders": builders, "models": models, "tokens": tokens, "connected": state::listening(&p), "requests": requests,
         "ready": p.config_path().exists(), "autoStart": config.auto_next(), "autoMerge": config.auto_merge()
     }))
 }
@@ -219,7 +221,7 @@ fn act(root: &str, command: &str, target: &str, words: &str) -> Result<()> {
         _ => {
             let all = p.board()?;
             let job = board::job(&all, &target).ok_or("That job isn't on the board any more.")?;
-            if !board::commands(&all, job).contains(&command) {
+            if !p.commands(&all, job).contains(&command) {
                 return fail("The job has moved on, so that isn't possible any more.");
             }
             if ["rework", "answer"].contains(&command) && words.trim().is_empty() {
@@ -592,6 +594,20 @@ mod tests {
         assert!(act(name, "review-pr", "https://github.com/other/x/pull/1", "").is_err());
         act(name, "watch-pr", "#9", "").unwrap();
         assert!(project::take_proof(&p, "watch", "9").unwrap());
+
+        let before = project::requests(&p).unwrap();
+        for step in ["merge", "checks"] {
+            p.save_run("a", &json!({ "step": step })).unwrap();
+            assert_eq!(load(name).unwrap()["jobs"][0]["commands"], json!(["rework", "watch", "pause", "stop"]), "{step}");
+            std::fs::write(p.path("requests.json"), "[]").unwrap(); // as if the session took the first click
+            assert!(act(name, "approve", "a", "").unwrap_err().contains("moved on"), "{step}");
+            assert!(project::requests(&p).unwrap().is_empty());
+            assert!(!project::take_proof(&p, "approve", "a").unwrap());
+        }
+        p.save("a", "run.json", "{").unwrap();
+        assert_eq!(load(name).unwrap()["jobs"][0]["commands"][0], "approve", "a broken file hides nothing");
+        p.drop_file("a", "run.json");
+        project::write_json(&p.path("requests.json"), &json!(before)).unwrap();
 
         p.change("add", "m", "", &[("title", "M"), ("stage", "merged")]).unwrap();
         assert!(act(name, "revert", "m", "").is_err(), "it broke nothing");

@@ -68,9 +68,15 @@ pub fn needs_choice(board: &Value, job: &Value) -> bool {
     commands(board, job).contains(&"fix")
 }
 
-/// The commands that a job takes now.
-pub fn commands(board: &Value, job: &Value) -> Vec<&'static str> {
-    rules::commands(&rules::Asked {
+/// The commands that a job takes, as far as the board knows. It can't tell if an approved job is being merged, so
+/// everything else asks `Project::commands`.
+pub(crate) fn commands(board: &Value, job: &Value) -> Vec<&'static str> {
+    rules::commands(&asked(board, job))
+}
+
+/// What the board knows of a job that decides which commands it takes.
+pub(crate) fn asked<'a>(board: &Value, job: &'a Value) -> rules::Asked<'a> {
+    rules::Asked {
         stage: text(job, "stage"),
         reason: text(job, "reason"),
         external: job["external"] == true,
@@ -80,7 +86,8 @@ pub fn commands(board: &Value, job: &Value) -> Vec<&'static str> {
         undone: undone_by(board, text(job, "id")).is_some(),
         mending: !menders(board, text(job, "id")).is_empty(),
         revert: job["revert"].is_string(),
-    })
+        merging: false,
+    }
 }
 
 pub fn valid_id(id: &str) -> bool {
