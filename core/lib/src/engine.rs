@@ -1518,7 +1518,7 @@ fn keep_builder(run: &mut Value) {
 }
 
 /// The round of a key in `agents.json`, such as `round-1/review-code`.
-fn round_of(key: &str) -> Option<usize> {
+pub(crate) fn round_of(key: &str) -> Option<usize> {
     key.strip_prefix("round-")?.split('/').next()?.parse().ok()
 }
 
