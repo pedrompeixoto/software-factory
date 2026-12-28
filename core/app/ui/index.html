@@ -42,8 +42,9 @@
   .stage { padding: 1px 8px; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); font-size: 12px; white-space: nowrap; }
   .tags { display: flex; flex-wrap: wrap; gap: 4px 6px; }
   .stage.watched { border-color: var(--focus); border-radius: 10px; color: var(--focus); white-space: normal; }
-  time { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .card time, .card .review { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
+  time, .tokens { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .used { display: flex; flex-wrap: wrap; gap: 0 6px; } /* one item of the row, so that the tokens and the age wrap together */
+  .card time, .tokens, .card .review { position: relative; z-index: 1; cursor: pointer; } /* above the title's click area, for their tooltips */
   .sub { color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
   /* At most two lines: the step is cut, and the time or else the hint goes below it. A dot that starts a line is outside the box. */
   .activity { overflow: hidden; margin-top: 12px; color: var(--muted); font-size: 12px; white-space: pre; }

@@ -2,7 +2,8 @@
 //! settings of a listed project, and leave requests for the Claude Code session that runs the factory there. The steps
 //! come from the builder's transcript in Claude Code's own folder. The only command of its own that it runs on a project
 //! lists the open PRs, with the user's `gh`, when the user opens the dialog to choose one.
-//! It also reads the transcripts of the other agents that are at work, only for their model and effort.
+//! It also reads the transcripts of the other agents that are at work, only for their model and effort, and those of all
+//! agents of the jobs on the board, only for the number of tokens that they used.
 //! A thread notifies the user when a job of any listed project needs them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -11,6 +12,7 @@ use factory_core::board::{self, text};
 use factory_core::config::{self, Config};
 use factory_core::project::{self, Project};
 use factory_core::text::clean;
+use factory_core::tokens::{self, Tokens};
 use factory_core::{Result, fail, github, models, review, rules, state, tickets, time};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -45,6 +47,9 @@ fn readers() -> MutexGuard<'static, Readers> {
 fn list() -> Result<Value> {
     project::read_json(&project::home()?.join("projects.json"), json!({}))
 }
+
+/// The tokens that were counted in the transcripts so far. It stays in memory too.
+static TOKENS: LazyLock<Mutex<Tokens>> = LazyLock::new(|| Mutex::new(Tokens::new(activity::claude_home())));
 
 /// Only a project on the list. The interface can't name any other folder.
 fn open(root: &str) -> Result<Project> {
@@ -121,20 +126,32 @@ fn models_at_work(p: &Project, all: &Value) -> Value {
     out
 }
 
-/// `builders` and `models` aren't part of the jobs, since the interface draws the board again when those change.
+/// How many tokens the agents of each job have used, in words. A job that is merged or without a known number is left out.
+fn tokens_used(p: &Project, all: &Value) -> Value {
+    let ids: Vec<&str> = board::jobs(all).iter().filter(|job| job["stage"] != "merged").map(|job| text(job, "id")).collect();
+    let totals = TOKENS.lock().unwrap_or_else(PoisonError::into_inner).totals(p, &ids);
+    let mut out = json!({});
+    for (id, total) in totals {
+        out[id] = json!(tokens::short(total));
+    }
+    out
+}
+
+/// `builders`, `models` and `tokens` aren't part of the jobs, since the interface draws the board again when those change.
 #[tauri::command(async)]
 fn load(root: &str) -> Result<Value> {
     let p = open(root)?;
     let mut all = p.board()?;
     let builders = builders(&p, &all);
     let models = models_at_work(&p, &all);
+    let tokens = tokens_used(&p, &all);
     for job in all["jobs"].as_array_mut().into_iter().flatten() {
         let can = rules::commands(text(job, "stage"), text(job, "reason"), job["external"] == true, !job["watch"].is_null(), job["auto"] == true);
         job["commands"] = json!(can);
     }
     let config = p.config().unwrap_or_else(|_| Config::parse(""));
     Ok(json!({
-        "jobs": all["jobs"], "builders": builders, "models": models, "connected": state::listening(&p), "requests": project::requests(&p)?,
+        "jobs": all["jobs"], "builders": builders, "models": models, "tokens": tokens, "connected": state::listening(&p), "requests": project::requests(&p)?,
         "ready": p.config_path().exists(), "autoStart": config.auto_next(), "autoMerge": config.auto_merge()
     }))
 }
@@ -640,6 +657,22 @@ mod tests {
         assert_eq!(load(name).unwrap()["models"], json!({ "a": ["Sonnet 5 · high effort", "Sonnet 5 · low effort"] }));
         p.change("stop", "a", "paused", &[]).unwrap();
         assert_eq!(load(name).unwrap()["models"], json!({}), "nobody works on a paused job");
+
+        let usage = |id: &str, output: u64| json!({ "type": "assistant", "message": { "id": id, "usage": { "output_tokens": output } } }).to_string() + "\n";
+        let prompt = |id: &str| line("user", "2026-01-01T12:00:00Z", json!(format!("CONFIG: x\nJOB: {}", p.job(id).display())));
+        assert_eq!(load(name).unwrap()["tokens"], json!({}), "no transcript names the job");
+        for (id, stage) in [("b", "ready"), ("c", "merged")] {
+            p.change("add", id, "", &[("title", id)]).unwrap();
+            p.change("stop", id, stage, &[]).unwrap();
+        }
+        p.change("start", "a", "building", &[]).unwrap();
+        std::fs::write(folder.join("agent-t1.jsonl"), prompt("a") + &usage("m1", 84_123)).unwrap();
+        std::fs::write(folder.join("agent-t2.jsonl"), prompt("c") + &usage("m2", 5000)).unwrap();
+        let now = load(name).unwrap();
+        assert_eq!(now["tokens"], json!({ "a": "84k tokens" }), "b has no transcript, and c is merged");
+        assert!(!now["jobs"].to_string().contains("84k"), "the board isn't drawn again for a number");
+        p.change("stop", "a", "paused", &[]).unwrap();
+        assert_eq!(load(name).unwrap()["tokens"], json!({ "a": "84k tokens" }), "it stays while the job waits");
 
         let kept = r#"{ "build": { "agent": "builder", "id": "a1", "session": "s1", "model": null }, "odd": 1 }"#;
         p.save("a", "agents.json", kept).unwrap();
