@@ -83,6 +83,7 @@ let requests = [] // sent, and not yet taken by the session
 let waiting = 0
 let builders = {} // what the builders that are at work do now, by job
 let models = {} // the names of the models that are at work now, with their effort, by job
+let totals = {} // what the agents of each job have used so far, in words
 
 function renderTitle() {
   document.title = `${waiting ? `(${waiting}) ` : ''}${project ? `${project} · ` : ''}Software Factory`
@@ -245,6 +246,16 @@ function updateModels() {
   }
 }
 
+/** Fills the number of tokens on each card in place, as updateActivity does. */
+function updateTokens() {
+  for (const node of $('board').querySelectorAll('[data-tokens]')) {
+    const text = totals[node.dataset.tokens] ?? ''
+    if (node.textContent === text) continue
+    node.textContent = text
+    node.hidden = !text
+  }
+}
+
 /** The ticket, the PR and the check that a merge broke, or null without any. Only https:// addresses become links. The ticket's icon is optional. */
 function links(job, withIcon = false) {
   const link = (key, href, textContent) => {
@@ -290,7 +301,9 @@ function card(job) {
     node.append(age(job) ?? '')
     return node
   }
-  node.append(el('div', { className: 'meta' }, tags(job), age(job)))
+  const used = el('span', { className: 'tokens', hidden: true, title: 'Input, output and cache writes of this job’s agents. Cache reads aren’t counted.' })
+  used.dataset.tokens = job.id
+  node.append(el('div', { className: 'meta' }, tags(job), el('div', { className: 'used' }, used, age(job))))
   if (broken) {
     node.append(el('div', { className: 'why', textContent: brokenNote(job).what }))
     for (const [key, what] of [['fixes', 'Its fix'], ['revert', 'Its revert']]) {
@@ -351,6 +364,7 @@ function renderBoard() {
   }))
   updateActivity()
   updateModels()
+  updateTokens()
   $('empty').hidden = jobs.length > 0
   if (job) focusJob(job, key)
   else if (key === 'older') $('older')?.querySelector('summary').focus()
@@ -381,7 +395,7 @@ async function poll() {
     const before = switched
     const data = await inProject('load')
     if (from !== root) return // the user chose another project meanwhile
-    ;({ connected, requests, builders, models } = data)
+    ;({ connected, requests, builders, models, tokens: totals } = data)
     if (before === switched) showAuto(data) // or else it was read before the click
     showNotice(data)
     const text = JSON.stringify([data.jobs, requests])
@@ -398,6 +412,7 @@ async function poll() {
     }
     updateActivity()
     updateModels()
+    updateTokens()
     waiting = jobs.filter((j) => j.stage === 'needs-human' || isBroken(j) && j.commands?.includes('fix')).length
     const active = jobs.filter((j) => ACTIVE.includes(j.stage)).length
     $('status').className = ''

@@ -52,10 +52,11 @@ impl Readers {
     /// is null if no transcript has numbers, and `incomplete` says that some are gone.
     pub fn summary(&mut self, p: &Project, id: &str) -> Option<Value> {
         let entries = p.read(id, "agents.json").and_then(|t| models::entries(&t)).unwrap_or_default();
-        let files = self.files(&p.job(id).display().to_string());
+        let all = self.all();
+        let files = self.of_job(&all, &p.job(id).display().to_string());
         let mut found = HashSet::new();
         for file in files {
-            if self.runs.entry(file.clone()).or_default().read(&file).is_some() {
+            if self.run(&file).is_some() {
                 found.insert(file);
             }
         }
@@ -82,14 +83,36 @@ impl Readers {
         any.then(|| sum.json(known, incomplete))
     }
 
-    /// The transcripts of a job. What is gone is forgotten.
-    fn files(&mut self, job: &str) -> Vec<PathBuf> {
+    /// The tokens of each of these jobs up to now, as in the total of its summary. A job without a known one is left out.
+    pub fn totals<'a>(&mut self, p: &Project, ids: &[&'a str]) -> Vec<(&'a str, u64)> {
+        let all = self.all();
+        let mut total = |id: &str| -> u64 {
+            let files = self.of_job(&all, &p.job(id).display().to_string());
+            files.iter().map(|file| self.run(file).map_or(0, Run::tokens)).sum()
+        };
+        ids.iter().filter(|id| board::valid_id(id)).map(|id| (*id, total(id))).filter(|(_, tokens)| *tokens > 0).collect()
+    }
+
+    /// What was read of a transcript, up to now.
+    fn run(&mut self, file: &Path) -> Option<&Run> {
+        let run = self.runs.entry(file.to_path_buf()).or_default();
+        run.read(file)?;
+        Some(run)
+    }
+
+    /// The transcripts of all agents. What is gone is forgotten.
+    fn all(&mut self) -> HashSet<PathBuf> {
         let dirs = |path: &Path| fs::read_dir(path).into_iter().flatten().flatten().map(|entry| entry.path());
         let sessions = dirs(&self.home.join("projects")).flat_map(|project| dirs(&project));
         let all: HashSet<PathBuf> = sessions.flat_map(|session| dirs(&session.join("subagents"))).filter(|path| agent_id(path).is_some()).collect();
         self.heads.retain(|path, _| all.contains(path));
         self.runs.retain(|path, _| all.contains(path));
-        all.into_iter().filter(|path| self.heads.entry(path.clone()).or_default().names(path, job)).collect()
+        all
+    }
+
+    /// Those of them that belong to a job.
+    fn of_job(&mut self, all: &HashSet<PathBuf>, job: &str) -> Vec<PathBuf> {
+        all.iter().filter(|path| self.heads.entry(path.to_path_buf()).or_default().names(path, job)).cloned().collect()
     }
 }
 
@@ -170,7 +193,17 @@ struct Reply {
     skill: Option<String>,
 }
 
+impl Reply {
+    fn tokens(&self) -> u64 {
+        self.input + self.output
+    }
+}
+
 impl Run {
+    fn tokens(&self) -> u64 {
+        self.replies.iter().map(Reply::tokens).sum()
+    }
+
     fn read(&mut self, path: &Path) -> Option<()> {
         let mut file = File::open(path).ok()?;
         if file.metadata().ok()?.len() < self.offset {
@@ -293,7 +326,7 @@ impl Sum {
         let mut count = Count::default();
         let mut before: Option<&Reply> = None;
         for reply in &run.replies {
-            let tokens = reply.input + reply.output;
+            let tokens = reply.tokens();
             count.add(tokens, reply.reads);
             self.skills.entry(reply.skill.clone().unwrap_or_else(|| "No skill".into())).or_default().add(tokens, reply.reads);
             self.any_skill |= reply.skill.is_some();
@@ -347,6 +380,25 @@ fn sorted(counts: BTreeMap<String, Count>) -> Vec<Value> {
     let mut rows: Vec<_> = counts.into_iter().filter(|(_, c)| c.tokens + c.reads > 0).collect();
     rows.sort_by_key(|(_, count)| std::cmp::Reverse(count.tokens)); // stable, so names stay in order
     rows.into_iter().map(|(name, count)| json!({ "name": name, "tokens": count.tokens, "reads": count.reads })).collect()
+}
+
+/// A total in a few characters, such as `84k tokens`. Nothing for 0, which means that it isn't known. The interface
+/// rounds the numbers of the summary in the same way.
+pub fn short(total: u64) -> Option<String> {
+    let thousands = total.saturating_add(500) / 1000;
+    Some(match total {
+        0 => return None,
+        1 => "1 token".into(),
+        2..1000 => format!("{total} tokens"),
+        _ if thousands < 1000 => format!("{thousands}k tokens"),
+        _ => {
+            let tenths = total.saturating_add(50_000) / 100_000;
+            match tenths % 10 {
+                0 => format!("{}M tokens", tenths / 10),
+                rest => format!("{}.{rest}M tokens", tenths / 10),
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -568,6 +620,57 @@ mod tests {
         fs::rename(s.file("new"), s.dir.join("claude/projects/-other/s2/subagents/agent-new.jsonl")).unwrap();
         assert_eq!(s.rows("steps"), ["Intake 3 0"], "in any folder and session");
         assert!(Readers::new(s.dir.join("nowhere")).summary(&s.project, "a").is_none());
+    }
+
+    #[test]
+    fn totals_are_those_of_the_summary() {
+        let mut s = Sample::new("totals");
+        let totals = |s: &mut Sample| s.readers.totals(&s.project, &["a", "a-2", "none", "../x"]);
+        assert_eq!(totals(&mut s), []);
+        s.run("p", "planner", "09:00:00", 5);
+        s.add("b", &[s.prompt("10:00:00"), by("builder", reply("m1", [1, 100, 9_000, 1], &[])), by("builder", reply("m1", [1, 100, 9_000, 10], &["Read"]))]);
+        fs::rename(s.file("b"), s.dir.join("claude/projects/-other/s2/subagents/agent-b.jsonl")).unwrap();
+        assert_eq!(totals(&mut s), [("a", 116)], "agents.json lists neither of them");
+        let other = json!({ "type": "user", "message": { "content": format!("CONFIG: /x\nJOB: {}", s.project.job("a-2").display()) } });
+        s.add("c", &[other, reply("m1", [0, 0, 0, 1000], &[])]);
+        let blog = json!({ "type": "user", "message": { "content": "CONFIG: /x\nJOB: /blog/.factory/jobs/a" } });
+        s.add("d", &[blog, reply("m1", [0, 0, 0, 1000], &[])]);
+        assert_eq!(totals(&mut s), [("a", 116), ("a-2", 1000)]);
+
+        let line = reply("m2", [0, 0, 0, 4], &[]).to_string() + "\n";
+        let file = s.file("p");
+        let add = |text: &str| fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(text.as_bytes()).unwrap();
+        add(&line[..30]);
+        assert_eq!(s.readers.totals(&s.project, &["a"]), [("a", 116)], "the line is only half written");
+        add(&line[30..]);
+        assert_eq!(s.readers.totals(&s.project, &["a"]), [("a", 120)]);
+        assert_eq!(s.summary()["tokens"], 120);
+        fs::write(s.file("p"), format!("{}\n{}\n", s.prompt("09:00:00"), reply("m", [0, 0, 0, 2], &[]))).unwrap();
+        assert_eq!(totals(&mut s), [("a", 113), ("a-2", 1000)], "the file starts over");
+        s.run("new", "approver", "11:00:00", 7);
+        assert_eq!(totals(&mut s)[0], ("a", 120), "a new transcript");
+        fs::remove_file(s.file("p")).unwrap();
+        assert_eq!(totals(&mut s)[0], ("a", 118));
+        assert_eq!(Readers::new(s.dir.join("nowhere")).totals(&s.project, &["a"]), []);
+    }
+
+    #[test]
+    fn a_total_is_short() {
+        assert_eq!(short(0), None);
+        for (total, text) in [
+            (1, "1 token"),
+            (950, "950 tokens"),
+            (999, "999 tokens"),
+            (1_000, "1k tokens"),
+            (84_400, "84k tokens"),
+            (999_499, "999k tokens"),
+            (999_500, "1M tokens"),
+            (1_000_000, "1M tokens"),
+            (1_240_000, "1.2M tokens"),
+        ] {
+            assert_eq!(short(total).unwrap(), text, "{total}");
+        }
+        assert!(short(u64::MAX).is_some());
     }
 
     #[test]
