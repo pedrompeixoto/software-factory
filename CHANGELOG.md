@@ -2,6 +2,34 @@
 
 What changed for users in each version. The release workflow copies a version's section into its GitHub release. Changes that aren't released yet are in [`changelog/`](changelog/).
 
+## 0.9.0: Repair a broken base branch, and talk with agents (2026-12-28)
+
+### New
+
+- **The base branch is checked after a merge:** after the factory merges a job, it follows the CI of that commit for up to 2 hours, while your session is open. If the merge seems to have broken the base branch, you hear which check failed, with its link, in the session and in the app. If CI passes, or there is none, you hear nothing. (#86)
+- **Fix what a merge broke:** `/factory:fix <job-id>`, or Fix in the app, starts a job that repairs the base branch and keeps the change. It is planned, built and reviewed like any other job. You choose between this and a revert. (#86)
+- **Undo a merge:** `/factory:revert <job-id>`, or Revert in the app, opens a PR that undoes a merge which broke the base branch. It waits for your approval, also with `merge: auto`. No reviewer looks at it, and after you approve it, it merges only if it has nothing but the revert and your checks pass. (#86)
+- **Talk with an agent at work:** `/factory:talk <job-id>` interrupts the intake, planner or builder agent of a job, and your next messages go to it. `/factory:talk <job-id> end` lets the same agent go on from where it stopped, with what you decided. Nothing starts over. (#83)
+- **Risk levels:** protect a wide folder and still let safe places inside it merge without you. Under the new, optional section `## Risk levels` in `.claude/factory.md`, give paths a level, such as `- core/**: high` and `- core/app/ui/**: low`. With `merge: auto`, a job that changes a `high` path waits for you. `low` only lets the approver decide, and skips no check. `## Protected paths` still works, and nothing changes until you add the section. It needs this release: an older version ignores the section, so keep a path under `## Protected paths` if someone still uses one. (#84)
+- **Effort of each agent:** choose how much each agent thinks, from `low` to `max`, under `## Effort` in `.claude/factory.md` or in the app's settings. Nothing changes until you set it. It needs Claude Code 2.1.292 or later. (#72)
+- **The effort on the card:** in the app, a job's card shows the effort next to the model that works on it now, such as "Opus 5.6 · high effort". (#72)
+- **Tokens of a job:** in the app, a job's card shows how many tokens its agents have used so far, such as "84k tokens". Cache reads and the Claude Code session itself aren't included. (#92)
+- **What a job's tokens were spent on:** in the app, a job's details have a new entry, Tokens. It shows the total, and the tokens of each step, agent, tool and skill. The numbers of the tools are an estimate. All numbers come from Claude Code's transcripts on this computer, and are gone once Claude Code deletes them. (#93)
+
+### Changed
+
+- **Breaking: only your tickets are taken in.** A ticket must now have the label and also be assigned to you, the account that is signed in to `gh` or to the MCP server. Tickets without an assignee, or assigned only to others, are left out. To take any ticket with the label, as before, set `assignee: anyone` under `## Tickets` in `.claude/factory.md`, or "Assigned to" in the app's settings. A ticket that you send with `/factory:run` needs no assignee. (#76)
+- **Auto start waits while the base branch is broken:** with `next: auto`, no ticket starts by itself after a merge of the factory broke the base branch, until that passes again. `/factory:next` still starts one. (#86)
+- **Conflicts are resolved without asking you:** a job that has conflicts with the base branch goes back to the builder by itself, and is then checked and reviewed again. You hear from it only if the conflicts can't be resolved or need a choice, or if you had approved the job: then the result needs your approval again. (#85)
+- **What a builder is doing, in plain words:** in the app, a job's card says "Running the tests" instead of "Running `npm test`". Steps, in the job's details, also shows the command. A command that the app has no words for still shows as it is. (#77)
+- **The model of `intake`:** it now uses `opus`, like the planner, the builder and the approver, and not one fixed version. It follows Claude Code to newer versions of Opus. (#73)
+- **Tests are protected in every build:** the builder never skips, deletes or weakens a test, except to match behavior that the job changes on purpose. Before, this rule was only for fixes on open pull requests. (#73)
+- **Shorter UI reviews:** the UI / UX reviewer looks at the change first, and stops there if it has no UI. This costs less. (#73)
+
+### Fixed
+
+- **No flicker behind an open dialog:** in the app, when a job moves to another column while a dialog, Settings or a job's details are open, the board behind updates without an animation, and no card shows over what you have open. (#91)
+
 ## 0.8.0: Start ready tickets automatically (2026-12-25)
 
 ### New
