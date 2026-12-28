@@ -94,16 +94,24 @@ You can pause or stop any unfinished job that the factory opened. Both stop its 
 
 ## What stops a merge
 
-The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, no protected path changed, and the job had no conflicts that were resolved after you approved it. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
+The program merges a job only if all of this holds: the factory opened the PR, the last round has three passes, your base branch is merged in, the checks passed for exactly that commit, and that commit is the PR's head on GitHub. On top of that, either you approved the job, or `merge` is `auto`, the approver approved exactly that commit, the ticket isn't from an outsider, no new comment came in, no high-risk path changed, and the job had no conflicts that were resolved after you approved it. If you approve a job that is stuck after 3 rounds, it merges in spite of the open findings.
 
-List your own protected paths in `.claude/factory.md`. `.claude/**` and `.github/**` are always protected:
+Say which paths are high risk in `.claude/factory.md`. You can protect a wide folder, and make an exception for a safe place inside it:
 
 ```md
-## Protected paths
+## Risk levels
 
-- migrations/**
-- src/payments/**
+- core/**: high
+- core/app/ui/**: low
 ```
+
+- **`high`:** a job that changes one of these files waits for you. One such file is enough, whatever else the job changes.
+- **`low`:** an exception inside a `high` path. It only lets the approver decide, as for a path without a level. The reviews, the checks and all other rules above still apply, and the approver can still leave the job to you.
+- **The more specific path wins.** If it isn't clear which one that is, as with `**/*.sql` and `src/**`, `high` wins. A level that isn't exactly `low` counts as `high`, and a path that can't be read makes every file high.
+- **`.claude/**` and `.github/**` are always high.** No `low` path changes that.
+- **`## Protected paths` still works.** It lists paths without a level, such as `- migrations/**`, and each one is `high`.
+
+What else to know about merges:
 
 - **Your approval needs proof:** you typed `/factory:approve`, which a hook notes, or clicked in the app. A model can't start that command.
 - **Hooks also run in your other projects,** where they do nothing. In a project with a factory, they stop changes to the factory's own files, force-pushes to its branches, and `gh pr merge` for its PRs.
@@ -190,7 +198,7 @@ A PR that waits for you can fail its checks, get conflicts or collect comments. 
 
 - **It fixes** failed checks, merge conflicts and review comments that ask for a clear change. It retries a flaky check once, runs your checks before each push, and replies to comments.
 - **It leaves to you** design questions, unclear comments, failures that are also on your base branch, and changes to CI, deployment, secrets or dependencies that weren't planned. After 2 failed attempts at the same fix, it stops and asks.
-- **It merges only with `merge: auto`,** and only low-risk PRs. With `merge: ask`, the default, it never merges.
+- **It merges only with `merge: auto`,** and only PRs that change no high-risk path and that the approver approves again. With `merge: ask`, the default, it never merges.
 - **It never approves or force-pushes,** and is told never to skip or weaken a test.
 - **It checks every 5 minutes, for at most 2 hours,** and only while your Claude Code session is open. A fix that is under way may take up to half an hour longer. In a new session, the next factory command except `board` and `init` picks the watch up again. Use auto mode for it: otherwise a check stops at the first permission prompt until you answer.
 - **To end it early,** use `/factory:watch <job-id> stop`. `/factory:approve`, `/factory:rework`, `/factory:pause` and `/factory:stop` end it too, and `/factory:resume` doesn't start it again. A fix that isn't pushed yet is taken out of the worktree and kept in a local branch, `factory-dropped/<job-id>-<n>`.

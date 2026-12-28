@@ -712,15 +712,15 @@ impl Engine {
             return self.human(id, "pr", "Ready to merge. Its conflicts were resolved after you approved it, so it needs your approval again.");
         }
         if approve && self.config.auto_merge() {
-            let protected = self.protected(id)?;
-            if !self.outside(id) && protected.is_empty() {
+            let high_risk = self.high_risk(id)?;
+            if !self.outside(id) && high_risk.is_empty() {
                 return self.begin(id, "merge");
             }
             self.publish(id)?;
-            let note = if protected.is_empty() {
+            let note = if high_risk.is_empty() {
                 "Someone outside the project wrote the ticket.".into()
             } else {
-                format!("Ready to merge. It changes protected paths, such as {}.", protected[0])
+                format!("Ready to merge. {}", rules::high_risk_note(&high_risk))
             };
             return self.human(id, "pr", &note);
         }
@@ -742,9 +742,9 @@ impl Engine {
         self.project.read(id, "ticket.md").is_some_and(|t| !inside(&t))
     }
 
-    fn protected(&self, id: &str) -> Result<Vec<String>> {
+    fn high_risk(&self, id: &str) -> Result<Vec<String>> {
         let changed = git::changed(&self.worktree(id), &format!("origin/{}", self.base(id)?), "HEAD")?;
-        Ok(self.config.protected_in(&changed))
+        Ok(self.config.high_risk_in(&changed))
     }
 
     // ---- Results -------------------------------------------------------------------------------
@@ -1101,7 +1101,7 @@ impl Engine {
             approved_before_conflict: run["conflict"]["approved"] == true,
             decision,
             outside_author: self.outside(id),
-            protected: self.protected(id)?,
+            high_risk: self.high_risk(id)?,
             up_to_date: git::contains(&dir, &format!("origin/{base}"), "HEAD")?,
             checked: run["checked"].as_str().map(str::to_string),
             head: git::head(&dir)?,
